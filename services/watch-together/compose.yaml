@@ -1,6 +1,6 @@
 services:
   watch-together:
-    image: ${WATCH_TOGETHER_IMAGE:-ghcr.io/heyjianhang/fntv-watch-together:2.6.2-room.3}
+    image: ${WATCH_TOGETHER_IMAGE:-ghcr.io/heyjianhang/fntv-watch-together:2.6.2-room.4}
     restart: unless-stopped
     ports:
       - "${WATCH_TOGETHER_BIND:-0.0.0.0}:${WATCH_TOGETHER_PORT:-8787}:8787"
