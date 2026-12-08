@@ -21,6 +21,7 @@ test('migrates legacy credentials to OS-protected storage without changing retur
             setPath(name, value) { paths[name] = value; },
         },
         safeStorage: {
+            getSelectedStorageBackend() { return 'gnome_libsecret'; },
             isEncryptionAvailable() { return true; },
             encryptString(value) { return Buffer.from(`protected:${value}`, 'utf8'); },
             decryptString(value) {
