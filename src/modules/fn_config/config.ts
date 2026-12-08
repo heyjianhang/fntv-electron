@@ -10,6 +10,7 @@ const ENCRYPTION_KEY = 'U2XDcFsV6rdTE9wB5ZHvy6BW9hBTKJ1H'; // 32 chars for aes-2
 const IV = Buffer.alloc(16, 0); // Initialization vector
 const SAFE_STORAGE_PREFIX = 'safe-storage:v1:';
 
+fs.mkdirSync(USER_DATA_PATH, { recursive: true });
 app.setPath('userData', USER_DATA_PATH);
 
 /**

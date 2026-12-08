@@ -46,6 +46,7 @@ permissions:
 jobs:
   # 检查提交消息是否应该跳过构建
   check-commit:
+    if: github.repository == 'QiaoKes/fntv-electron'
     runs-on: ubuntu-latest
     outputs:
       should-skip: ${{ steps.check.outputs.should-skip }}

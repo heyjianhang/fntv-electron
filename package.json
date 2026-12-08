@@ -1,6 +1,6 @@
 {
-    "name": "fntv",
-    "version": "2.6.2",
+    "name": "fntv-together",
+    "version": "2.6.2-room.1",
     "description": "A fntv app built with Electron",
     "main": "dest/main/main.js",
     "scripts": {
@@ -19,8 +19,8 @@
         "test": "npm run compile && node --test tests/*.test.cjs",
         "watch": "tsc --watch",
         "clean": "rimraf dest",
-        "build:win": "npm-run-all -s build:proxy:win compile && electron-builder --win",
-        "build:mac": "npm-run-all -s build:proxy:mac:x64 build:proxy:mac:arm64 build:proxy:mac:universal compile clean:proxy:mac && electron-builder --mac",
+        "build:win": "npm-run-all -s build:proxy:win compile && electron-builder --win --publish never",
+        "build:mac": "npm-run-all -s build:proxy:mac:x64 build:proxy:mac:arm64 build:proxy:mac:universal compile clean:proxy:mac && electron-builder --mac --publish never",
         "build:linux:x64": "npm run build:proxy:linux:x64 && electron-builder --linux AppImage --x64",
         "build:linux:arm64": "npm run build:proxy:linux:arm64 && electron-builder --linux AppImage --arm64",
         "build:linux": "npm-run-all -s compile build:linux:x64 build:linux:arm64"
@@ -65,9 +65,9 @@
             "output": "release"
         },
         "icon": "build/icon.ico",
-        "productName": "飞牛影视",
-        "artifactName": "FNMedia_${version}_${os}_${arch}.${ext}",
-        "appId": "com.qiaokes.fntv",
+        "productName": "飞牛影视一起看",
+        "artifactName": "FNTV-Together_${version}_${os}_${arch}.${ext}",
+        "appId": "io.github.heyjianhang.fntv",
         "compression": "normal",
         "win": {
             "target": [
@@ -112,7 +112,7 @@
             "gatekeeperAssess": false,
             "entitlements": "build/entitlements.mac.plist",
             "entitlementsInherit": "build/entitlements.mac.plist",
-            "type": "development",
+            "type": "distribution",
             "extraFiles": [
                 {
                     "from": "third_party/fntv-mpv/portable_config",
@@ -128,10 +128,14 @@
                         "**/*"
                     ]
                 }
-            ]
+            ],
+            "identity": "-",
+            "extendInfo": {
+                "NSLocalNetworkUsageDescription": "连接你选择的飞牛影视与一起看服务器。"
+            }
         },
         "dmg": {
-            "title": "FNMedia_${version}_${arch}",
+            "title": "FNTV Together ${version}",
             "icon": "build/icon.icns",
             "window": {
                 "width": 540,
@@ -195,7 +199,12 @@
         "files": [
             "dest",
             "build",
-            "resource/login"
+            "resource/login",
+            "resource/downloads",
+            "resource/watch-together"
         ]
+    },
+    "optionalDependencies": {
+        "dmg-license": "1.0.11"
     }
 }

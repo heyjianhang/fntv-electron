@@ -1,0 +1,155 @@
+name: 一起看构建与发布
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: 构建平台
+        type: choice
+        options: [all, macos, windows, server]
+        default: all
+  push:
+    tags: ['v*-room.*']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/watch-together/go.mod
+          cache: false
+      - id: version
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [[ "$GITHUB_REF_TYPE" = tag ]]; then test "$GITHUB_REF_NAME" = "v$version"; fi
+          docker compose -f services/watch-together/compose.yaml config --images | grep -Fx "ghcr.io/heyjianhang/fntv-watch-together:$version"
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+      - run: npm ci --no-audit --no-fund
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: npm test
+      - run: go test ./...
+        working-directory: services/watch-together
+  desktop:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos
+            os: macos-latest
+            script: build:mac
+          - platform: windows
+            os: windows-latest
+            script: build:win
+    runs-on: ${{ matrix.os }}
+    steps:
+      - id: choose
+        shell: bash
+        env:
+          SELECT: ${{ inputs.platform || 'all' }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          if [[ "$SELECT" = all || "$SELECT" = "$PLATFORM" ]]; then echo 'run=yes' >> "$GITHUB_OUTPUT"; fi
+      - if: steps.choose.outputs.run == 'yes'
+        uses: actions/checkout@v4
+      - if: steps.choose.outputs.run == 'yes'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - if: steps.choose.outputs.run == 'yes'
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: src/modules/proxy/go.sum
+      - if: steps.choose.outputs.run == 'yes'
+        run: npm ci --no-audit --no-fund
+      - if: steps.choose.outputs.run == 'yes'
+        run: bash scripts/prepare-player.sh
+      - if: steps.choose.outputs.run == 'yes'
+        run: npm run ${{ matrix.script }}
+      - if: steps.choose.outputs.run == 'yes' && runner.os == 'macOS'
+        shell: bash
+        run: |
+          for arch in arm64 x64; do
+            dmg=$(ls release/*_${arch}.dmg)
+            mount=$(mktemp -d)
+            hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mount"
+            codesign --verify --deep --strict "$mount/飞牛影视一起看.app"
+            hdiutil detach "$mount"
+          done
+      - if: steps.choose.outputs.run == 'yes'
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.platform }}
+          path: |
+            release/*.exe
+            release/*.dmg
+          if-no-files-found: error
+  server:
+    needs: check
+    if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'server'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: 验证容器启动
+        shell: bash
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          docker buildx build --load --build-arg VERSION="$VERSION" -t local/room-test services/watch-together
+          export WATCH_TOGETHER_IMAGE=local/room-test
+          docker compose -f services/watch-together/compose.yaml up -d
+          curl --fail --retry 8 --retry-connrefused http://127.0.0.1:8787/healthz | jq -e --arg v "$VERSION" '.release==$v and .version==1'
+      - if: github.ref_type == 'tag'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: services/watch-together
+          platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ needs.check.outputs.version }}
+          tags: ghcr.io/${{ github.repository_owner }}/fntv-watch-together:${{ needs.check.outputs.version }}
+          outputs: |
+            type=oci,dest=/tmp/watch-together-image.tar
+            ${{ github.ref_type == 'tag' && 'type=registry' || '' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server
+          path: /tmp/watch-together-image.tar
+  publish:
+    if: github.ref_type == 'tag' && github.event_name == 'push'
+    needs: [check, desktop, server]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp services/watch-together/compose.yaml artifacts/compose.yaml
+          (cd artifacts && sha256sum *.dmg *.exe *.tar compose.yaml > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" artifacts/* --verify-tag --title "飞牛影视一起看 $GITHUB_REF_NAME" --notes-file RELEASE-NOTES.md

@@ -14,7 +14,7 @@ function legacyEncrypt(value) {
 
 test('migrates legacy credentials to OS-protected storage without changing returned values', () => {
     const testRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'fntv-credentials-'));
-    const paths = { home: testRoot, userData: path.join(testRoot, '.fntv') };
+    const paths = { home: testRoot, userData: path.join(testRoot, '.fntv-together') };
     const electronMock = {
         app: {
             getPath(name) { return paths[name]; },

@@ -1,3 +1,4 @@
+import { pauseDownloads } from '../../common/downloads';
 import * as path from 'path';
 import { OnBeforeRequestListenerDetails } from 'electron';
 import { getInstance as getInterceptor } from '../core/interceptor';
@@ -20,6 +21,7 @@ function clearLoginCookies(): void {
 
     // 清空配置中保存的token
     const config = readConfig() || {};
+    pauseDownloads();
     clearAccessGrants();
     if (config.token || config.domain) {
         // 保留domain和useHttps但清空token

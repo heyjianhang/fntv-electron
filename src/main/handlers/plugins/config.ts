@@ -1,3 +1,4 @@
+import { useConfiguredMpv } from './media';
 import { IpcMainEvent } from 'electron';
 import * as fnConfig from '../../../modules/fn_config/config';
 import { isMpvPlaybackEnabled } from '../../../modules/fn_config/playbackPreference';
@@ -40,7 +41,7 @@ function handleSetDownloadProxy(event: IpcMainEvent, { enabled, proxyUrl }: Part
 // 获取播放按钮配置
 function handleGetPlayButtonConfig(event: IpcMainEvent): void {
     event.reply('play-button-config-info', {
-        hideOriginalPlayButton: fnConfig.getHideOriginalPlayButton(),
+        hideOriginalPlayButton: useConfiguredMpv(),
     });
 }
 

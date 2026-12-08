@@ -357,9 +357,13 @@ export class MpvPlayer extends BasePlayer {
      * @returns 提取的 itemId 或 null
      */
     public getItemIdFromFilename(filename: string): string | null {
-        const url = new URL(filename);
-        const itemGuid = url.pathname.split('/').pop();
-        return itemGuid || null;
+        const item = this.playlistItems.find(candidate => candidate.playLink === filename);
+        if (item) return item.itemGuid;
+        try {
+            return new URL(filename).pathname.split('/').pop() || null;
+        } catch {
+            return null;
+        }
     }
 
     /**

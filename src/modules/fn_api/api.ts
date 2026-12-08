@@ -225,6 +225,14 @@ export class ApiService {
         return fn.request(this.baseURL, `/v/api/v1/episode/list/${id}`, HttpMethod.GET, this.token);
     }
 
+    getSeasonList(showId: string): Promise<fn.ApiResponse<types.PlayListItem[]>> {
+        return fn.request(this.baseURL, `/v/api/v1/season/list/${encodeURIComponent(showId)}`, HttpMethod.GET, this.token);
+    }
+
+    getLibraryItem(id: string): Promise<fn.ApiResponse<Pick<types.PlayListItem, 'guid' | 'type' | 'parent_guid' | 'title' | 'tv_title'>>> {
+        return fn.request(this.baseURL, `/v/api/v1/item/${encodeURIComponent(id)}`, HttpMethod.GET, this.token);
+    }
+
     /**
      * 获取其他视频列表
      * @param req - 项目列表请求参数

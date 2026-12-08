@@ -1,3 +1,4 @@
+import { activeAccount, matchingDownload } from '../../common/downloads';
 import { app, BrowserWindow, dialog, IpcMainEvent } from 'electron';
 import * as ply from '../../../modules/players';
 import * as fn from '../../../modules/fn_api/api';
@@ -42,7 +43,7 @@ export function setMpvPlayerPath(path: string | null): void {
  * 获取MPV播放器路径（带缓存）
  * @returns 播放器路径或undefined
  */
-function getMpvPlayerPath(): string | undefined {
+function getMpvPlayerPath(quiet = false): string | undefined {
     // 如果已经缓存了路径，直接返回
     if (cachedPlayerPath) {
         return cachedPlayerPath;
@@ -74,6 +75,7 @@ function getMpvPlayerPath(): string | undefined {
         }
 
         // 未找到mpv播放器
+        if (quiet) return;
         dialog.showErrorBox('错误', 'macOS平台未找到mpv播放器，请使用Homebrew安装mpv后重试: brew install mpv');
         log.error('macOS平台未找到mpv播放器，请使用Homebrew安装mpv后重试: brew install mpv');
         return undefined;
@@ -96,12 +98,21 @@ function getMpvPlayerPath(): string | undefined {
         }
 
         // 未找到mpv播放器
+        if (quiet) return;
         dialog.showErrorBox('错误', 'Linux平台未找到mpv播放器，请安装mpv播放器后重试');
         log.error('Linux平台未找到mpv播放器，请安装mpv播放器后重试');
         return undefined;
     }
 
     return undefined;
+}
+
+/** 两处播放入口遵循同一设置。未安装 MPV 的 Mac 使用飞牛网页播放器。 */
+export function useConfiguredMpv(): boolean {
+    if (!fnConfig.getHideOriginalPlayButton()) return false;
+    if (process.platform !== 'darwin') return true;
+    const candidate = getMpvPlayerPath(true);
+    return !!candidate && fs.existsSync(candidate);
 }
 
 // 刷新窗口
@@ -225,7 +236,7 @@ function eventHandler(fnapi: fn.ApiService) {
 }
 
 // 处理播放事件
-async function handlePlayMovie(_event: IpcMainEvent, request: PlayRequest): Promise<void> {
+export async function playMedia(request: PlayRequest): Promise<void> {
     if (playbackStarting || currentPlayer?.isPlaying()) {
         log.warn('播放器正在启动或播放，忽略重复播放请求');
         return;
@@ -346,6 +357,14 @@ async function startPlayback({ id, sourceIndex }: PlayRequest): Promise<void> {
         );
     }
 
+    // 已完成且仍匹配当前片源的下载可以沿用这份播放列表与进度回传。
+    try {
+        const local = await matchingDownload(activeAccount(), itemGuid, selectedSourceIndex);
+        if (local) playList[currentIndex].playLink = local.file;
+    } catch (error) {
+        log.warn('本地片源不可用，使用在线播放', error);
+    }
+
     // 获取MPV播放器路径
     const playerPath = getMpvPlayerPath();
     if (!playerPath) {
@@ -439,7 +458,7 @@ function init(): void {
         log.info(`从配置中加载MPV播放器路径: ${configMpvPath}`);
     }
 
-    registerHandler('play-movie', handlePlayMovie);
+    registerHandler('play-movie', (_event: IpcMainEvent, request: PlayRequest) => playMedia(request));
     registerAppHook('beforeQuit', handleBeforeQuit);
 }
 

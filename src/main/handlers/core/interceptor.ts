@@ -150,8 +150,24 @@ class SessionInterceptorManager {
             return;
         }
 
+        // Electron 每种事件只保留一个监听器，先合并前置路由再按各自的 URL 分发。
+        const routes = this.interceptors.beforeRequest.map(item => ({
+            ...item, patterns: item.filter.urls.map(pattern => new RegExp('^' +
+                pattern.split('*').map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$')),
+        }));
+        if (routes.length) this.session.webRequest.onBeforeRequest(
+            { urls: routes.flatMap(route => route.filter.urls) },
+            (details, callback) => {
+                const route = routes.find(r => r.patterns.some(pattern => pattern.test(details.url)));
+                if (!route) return callback({});
+                try { route.handler(details, result => callback(result || {})); }
+                catch { callback({}); }
+            },
+        );
+
         // 直接遍历 this.interceptors 的 key，自动匹配 webRequest 方法
         Object.keys(this.interceptors).forEach(type => {
+            if (type === 'beforeRequest') return;
             const method = 'on' + type.charAt(0).toUpperCase() + type.slice(1);
             const webRequestMethod = (this.session!.webRequest as any)[method];
             if (typeof webRequestMethod !== 'function') return;

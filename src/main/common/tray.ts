@@ -1,3 +1,4 @@
+import { showDownloads } from './downloads';
 import { Tray, Menu, nativeImage, BrowserWindow, app, dialog, ipcMain } from 'electron';
 import * as path from 'path';
 import { getInstance as getUpdateChecker } from '../../modules/updater/updateChecker';
@@ -151,6 +152,10 @@ async function updateTrayMenu(): Promise<void> {
         },
         {
             type: 'separator'
+        },
+        {
+            label: '下载',
+            click: () => { showDownloads().catch(error => log.error('打开下载中心失败', error)); },
         },
         {
             label: '检查更新',
