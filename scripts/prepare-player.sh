@@ -9,6 +9,12 @@ trap 'rm -rf "$tmp"' EXIT
 curl --fail --location --retry 3 -o "$tmp/$file" "https://github.com/QiaoKes/fntv-mpv-config/releases/download/$tag/$file"
 node -e 'const fs=require("node:fs"),c=require("node:crypto");if(c.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex")!==process.argv[2])process.exit(1)' "$tmp/$file" "$sha"
 mkdir -p third_party/fntv-mpv
-unzip -oq "$tmp/$file" -d third_party/fntv-mpv
+if [[ "${OS:-}" == Windows_NT || "${RUNNER_OS:-}" == Windows ]]; then
+    export FNTV_PLAYER_ARCHIVE
+    FNTV_PLAYER_ARCHIVE=$(cygpath -w "$tmp/$file")
+    powershell.exe -NoProfile -NonInteractive -Command         '$ErrorActionPreference="Stop"; Expand-Archive -LiteralPath $env:FNTV_PLAYER_ARCHIVE -DestinationPath "third_party/fntv-mpv" -Force'
+    test -f third_party/fntv-mpv/mpv.exe
+else
+    unzip -oq "$tmp/$file" -d third_party/fntv-mpv
+fi
 test -d third_party/fntv-mpv/portable_config
-if [[ "${RUNNER_OS:-}" = Windows ]]; then test -f third_party/fntv-mpv/mpv.exe; fi

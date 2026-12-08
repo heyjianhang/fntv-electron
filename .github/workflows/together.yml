@@ -73,9 +73,21 @@ jobs:
       - if: steps.choose.outputs.run == 'yes'
         run: npm ci --no-audit --no-fund
       - if: steps.choose.outputs.run == 'yes'
-        run: bash scripts/prepare-player.sh
+        shell: bash
+        run: ./scripts/prepare-player.sh
       - if: steps.choose.outputs.run == 'yes'
         run: npm run ${{ matrix.script }}
+      - if: steps.choose.outputs.run == 'yes' && runner.os == 'Windows'
+        name: 验证 Windows 静默安装
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem 'release/*_win_x64.exe' -ErrorAction Stop | Select-Object -First 1
+          $dir = Join-Path $env:RUNNER_TEMP 'fntv-install-check'
+          $proc = Start-Process $installer.FullName -ArgumentList "/S /D=$dir" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "NSIS exited with $($proc.ExitCode)" }
+          foreach ($file in @('飞牛影视一起看.exe', 'resources/app.asar', 'third_party/fntv-mpv/mpv.exe', 'third_party/proxy/proxy.exe')) {
+            if (!(Test-Path (Join-Path $dir $file))) { throw "Missing $file" }
+          }
       - if: steps.choose.outputs.run == 'yes' && runner.os == 'macOS'
         shell: bash
         run: |
