@@ -1,4 +1,5 @@
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
+ARG GO_IMAGE=golang:1.26-alpine
+FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
 ARG TARGETOS
 ARG TARGETARCH
 ARG VERSION=dev

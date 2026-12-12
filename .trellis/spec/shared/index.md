@@ -8,6 +8,7 @@
 
 | File                                               | Description                       | When to Read           |
 | -------------------------------------------------- | --------------------------------- | ---------------------- |
+| [一起看房间协议](./watch-together.md) | 服务端接口与桌面端同步行为 | 调整房间和播放器时 |
 | [code-quality.md](./code-quality.md)               | Code quality mandatory rules      | Always                 |
 | [typescript.md](./typescript.md)                   | TypeScript best practices         | Type-related decisions |
 | [git-conventions.md](./git-conventions.md)         | Git commit and branch conventions | Before committing      |
@@ -20,7 +21,8 @@
 
 | Task                  | File                                       |
 | --------------------- | ------------------------------------------ |
-| Code quality rules    | [code-quality.md](./code-quality.md)       |
+| Code quality rules    | [一起看房间协议](./watch-together.md) | 服务端接口与桌面端同步行为 | 调整房间和播放器时 |
+| [code-quality.md](./code-quality.md)       |
 | Type annotations      | [typescript.md](./typescript.md)           |
 | Commit message format | [git-conventions.md](./git-conventions.md) |
 | Branch naming         | [git-conventions.md](./git-conventions.md) |
@@ -32,7 +34,8 @@
 
 | Rule                                 | File                                       |
 | ------------------------------------ | ------------------------------------------ |
-| No non-null assertions (`!`)         | [code-quality.md](./code-quality.md)       |
+| No non-null assertions (`!`)         | [一起看房间协议](./watch-together.md) | 服务端接口与桌面端同步行为 | 调整房间和播放器时 |
+| [code-quality.md](./code-quality.md)       |
 | Use explicit type annotations        | [typescript.md](./typescript.md)           |
 | Follow commit message format         | [git-conventions.md](./git-conventions.md) |
 | Use Unix milliseconds for timestamps | [timestamp.md](./timestamp.md)             |

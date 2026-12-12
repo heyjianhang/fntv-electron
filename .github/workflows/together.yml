@@ -72,6 +72,9 @@ jobs:
           cache-dependency-path: src/modules/proxy/go.sum
       - if: steps.choose.outputs.run == 'yes'
         run: npm ci --no-audit --no-fund
+      - if: steps.choose.outputs.run == 'yes' && runner.os == 'macOS'
+        name: 验证一起看桌面交互
+        run: npm run test:rooms:desktop
       - if: steps.choose.outputs.run == 'yes'
         shell: bash
         run: ./scripts/prepare-player.sh
@@ -127,7 +130,7 @@ jobs:
           docker buildx build --load --build-arg VERSION="$VERSION" -t local/room-test services/watch-together
           export WATCH_TOGETHER_IMAGE=local/room-test
           docker compose -f services/watch-together/compose.yaml up -d
-          curl --fail --retry 8 --retry-connrefused http://127.0.0.1:8787/healthz | jq -e --arg v "$VERSION" '.release==$v and .version==1'
+          curl --fail --retry 8 --retry-connrefused http://127.0.0.1:8787/healthz | jq -e --arg v "$VERSION" '.release==$v and .version==1 and .rooms==1'
       - if: github.ref_type == 'tag'
         uses: docker/login-action@v3
         with:
