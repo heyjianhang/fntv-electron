@@ -42,3 +42,23 @@ test('测试连接使用路径前缀并校验版本及服务身份', async t => 
     assert.throws(()=>normalizeRoomAddress('https://user:pass@localhost/'));
     assert.throws(()=>normalizeRoomAddress('file:///tmp'));
 });
+
+test('共享由当前账号主动开启，重启保留，切换用户或房间服务不会自动公开', t => {
+    const dir=mkdtempSync(path.join(os.tmpdir(),'fntv-sharing-'));
+    t.after(()=>rmSync(dir,{recursive:true,force:true}));
+    const { readSharing, saveSharing }=require('../dest/modules/watch_together/profileStore');
+    const a={serverId:'https://nas.local',accountId:'alice'};
+    const address='https://rooms.example';
+    assert.equal(readSharing(dir,a,address),false);
+    saveSharing(dir,a,address,true);
+    assert.equal(readSharing(dir,a,address),true);
+    assert.equal(readSharing(dir,{...a,accountId:'bob'},address),false);
+    assert.equal(readSharing(dir,{...a,serverId:'https://other.local'},address),false);
+    assert.equal(readSharing(dir,a,'https://other.example'),false);
+    assert.equal(readSharing(dir,a,''),false);
+    const old=readProfile(dir,a);
+    saveProfile(dir,a,old.scope,{nickname:'小明',avatar:'cat'});
+    assert.equal(readSharing(dir,a,address),true);
+    saveSharing(dir,a,address,false);
+    assert.equal(readSharing(dir,a,address),false);
+});

@@ -71,3 +71,40 @@ test('播放器延迟恢复个人进度时保留房间暂停点，用户主动�
     player.close();
     assert.equal(video.autoplay, true);
 });
+
+test('共享普通播放时以本机进度为准，不抢续播点、不干扰自动播放', async()=>{
+    const video=new Video(), actions=[];
+    video.ownerDocument=new EventTarget();
+    video.autoplay=true;
+    video.currentTime=52;
+    video.paused=false;
+    const player=bindPlayer(video,(action,state)=>actions.push([action,state.position]),assert.fail,true);
+    player.publish({position:4,paused:true,rate:1});
+    assert.equal(video.autoplay,true);
+    assert.equal(video.currentTime,52);
+    assert.equal(video.paused,false);
+    assert.equal(actions.at(-1)[1],52);
+    video.seek(107);
+    assert.deepEqual(actions.at(-1),['seek',107]);
+    player.apply({position:62,paused:true,rate:1});
+    assert.equal(video.currentTime,62);
+    assert.equal(video.paused,true);
+    player.close();
+});
+
+test('暂停已上报同一位置时，迟到的 seeked 不会重复覆盖好友的跳转', async () => {
+    const video = new Video();
+    const actions = [];
+    await video.play();
+    const player = bindPlayer(video, action => actions.push(action), assert.fail, true);
+    player.publish({ position:0, paused:false, rate:1 });
+    video.currentTime = 24;
+    video.pause();
+    video.dispatchEvent(new Event('seeked'));
+    assert.deepEqual(actions,['pause']);
+    player.apply({position:13, paused:true, rate:1});
+    video.dispatchEvent(new Event('seeked'));
+    assert.equal(video.currentTime,13);
+    assert.deepEqual(actions,['pause']);
+    player.close();
+});

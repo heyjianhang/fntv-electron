@@ -1,6 +1,6 @@
 services:
   watch-together:
-    image: ${WATCH_TOGETHER_IMAGE:-ghcr.io/heyjianhang/fntv-watch-together:2.6.2-room.7}
+    image: ${WATCH_TOGETHER_IMAGE:-ghcr.io/heyjianhang/fntv-watch-together:2.6.2-room.8}
     restart: unless-stopped
     environment:
       WATCH_TOGETHER_KEY: "${WATCH_TOGETHER_KEY:-}"

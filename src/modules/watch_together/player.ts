@@ -6,13 +6,13 @@ export function readPlayer(video: HTMLVideoElement): PlayerState {
 
 // 同步事件异步到达。只消费和远端目标一致的回调，保留紧接着发生的用户操作。
 export function bindPlayer(video: HTMLVideoElement,
-    send: (action: Action, state: PlayerState) => void, warn: (message: string) => void) {
+    send: (action: Action, state: PlayerState) => void, warn: (message: string) => void, publishing = false) {
     const lifetime = new AbortController();
     const options = { signal: lifetime.signal };
     let latest: PlayerState | undefined;
     let received = 0;
     const autoplay = video.autoplay;
-    video.autoplay = false;
+    if (!publishing) video.autoplay = false;
     // 飞牛可能在媒体就绪后恢复个人续播点。初始化期间以房间为准，首次输入立即接管。
     let settling = 0;
     const takeControl = () => { settling = 0; };
@@ -49,7 +49,8 @@ export function bindPlayer(video: HTMLVideoElement,
         if (action === 'seek') {
             const remote = target !== undefined && Math.abs(target - state.position) < 0.8;
             target = undefined;
-            if (remote) return;
+            // 暂停操作已带上跳转位置。随后到达的 seeked 不应覆盖刚加入的成员发出的新跳转。
+            if (remote || (state.paused && latest.paused && Math.abs(latest.position - state.position) < .05)) return;
         }
         if ((action === 'pause' || action === 'play') && (state.paused === latest.paused || video.ended)) return;
         if (action === 'rate' && state.rate === latest.rate) return;
@@ -65,14 +66,32 @@ export function bindPlayer(video: HTMLVideoElement,
         video.addEventListener(action, () => local(action), options);
     video.addEventListener('seeked', () => local('seek'), options);
     video.addEventListener('ratechange', () => local('rate'), options);
-    video.addEventListener('loadedmetadata', () => align(true), options);
+    video.addEventListener('loadedmetadata', () => {
+        if (publishing && latest) publish(latest);
+        else align(true);
+    }, options);
     video.addEventListener('emptied', () => { active = false; target = undefined; }, options);
+    // 自动共享使用已在播放的画面。请求往返期间可能已经续播、暂停或跳转。
+    function publish(state: PlayerState): void {
+        if (lifetime.signal.aborted) return;
+        latest = state;
+        if (!video.readyState) return;
+        const actual = readPlayer(video);
+        if (!validState(actual)) return;
+        active = true;
+        latest = actual;
+        received = performance.now();
+        if (actual.paused !== state.paused) send(actual.paused ? 'pause' : 'play', actual);
+        else if (actual.rate !== state.rate) send('rate', actual);
+        else if (Math.abs(actual.position - state.position) > 1) send('seek', actual);
+    }
     return {
+        publish,
         apply(state: PlayerState, force = true) {
             latest = state;
             received = performance.now();
             align(force);
         },
-        close() { lifetime.abort(); video.autoplay = autoplay; },
+        close() { lifetime.abort(); if (!publishing) video.autoplay = autoplay; },
     };
 }

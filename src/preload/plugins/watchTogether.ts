@@ -2,14 +2,12 @@ import { ipcRenderer } from 'electron';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { registerHook, HookType } from '../core/hooks';
-import { getSelectedSourceIndex, isSemanticPlayButton } from '../core/playback';
 import { followRoom, roomError } from '../roomPlayback';
 import { avatars } from '../../modules/watch_together/profile';
 import { readPlayer } from '../../modules/watch_together/player';
 import type { Listing, Member, Snapshot } from '../../modules/watch_together/protocol';
 
 const icon = '<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1M16 4.8a3.5 3.5 0 0 1 0 6.6M18 14a5 5 0 0 1 4 5v1"/></svg>';
-const detailPath = /^\/v\/(?:movie|tv(?:\/episode|\/season)?|episode|other|detail|item)\/[\w-]+\/?$/;
 const playerPath = /^\/v\/video\/[\w-]+\/?$/;
 
 function element<T extends keyof HTMLElementTagNameMap>(tag: T, css = '', text = '') {
@@ -92,14 +90,39 @@ function setup() {
     toast.hidden = true;
     overlay.append(panel, toast);
 
-    let route = '';
+    let page = '';
+    let revision = 0;
     let session: Snapshot | undefined;
     let player: ReturnType<typeof followRoom> | undefined;
-    let revision = 0;
-    let busy = false;
+    let publishing = false;
+    let joining = false;
+    let loaded = false;
+    let starting = false;
+    let shareError = '';
+    let retry: number | undefined;
     let timer: number | undefined;
     let refresh: number | undefined;
-    let opening = 0;
+    let expiry: number | undefined;
+    let frame: number | undefined;
+    let sharing = { enabled: false, configured: false };
+    let rooms: Listing[] = [];
+    let lastList = '';
+    let listError = '';
+    let loading = false;
+    const inPlayer = () => playerPath.test(location.pathname);
+    const badge = element('span', 'badge');
+    badge.hidden = true;
+    trigger.append(badge);
+    const list = element('div','list');
+    const alert = element('div','error');
+    alert.setAttribute('role','alert');
+    const toggle = element('button','switch-row');
+    toggle.id = 'room-sharing';
+    toggle.type = 'button';
+    toggle.setAttribute('role','switch');
+    toggle.append(element('span','','共享我的观看状态'), element('span','switch'));
+    const settings = element('a', '', '设置');
+    settings.href = '/v/settings/appearance#fntv-room-settings';
 
     function notify(text: string, actor?: Member) {
         toast.replaceChildren();
@@ -112,157 +135,230 @@ function setup() {
     function close() {
         panel.hidden = true;
         trigger.setAttribute('aria-expanded', 'false');
-        clearTimeout(refresh);
-        opening++;
+        if (frame !== undefined) cancelAnimationFrame(frame);
+        frame = undefined;
     }
+
     function place() {
         if (panel.hidden) return;
         const box = trigger.getBoundingClientRect();
-        const left = Math.max(12, Math.min(box.right - panel.offsetWidth, window.innerWidth - panel.offsetWidth - 12));
+        if (!anchor.isConnected || !box.width || box.bottom <= 0 ||
+            !trigger.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) ||
+            (inPlayer() && anchor.closest('.xgplayer-inactive'))) {
+            close();
+            return;
+        }
+        const width = panel.offsetWidth;
+        const tip = box.left + box.width / 2;
+        const left = Math.max(12, Math.min(tip - width * .66, innerWidth - width - 12));
         panel.style.left = left + 'px';
-        panel.style.top = Math.max(38, Math.min(box.bottom + 9, innerHeight - panel.offsetHeight - 12)) + 'px';
+        panel.style.top = Math.max(8,box.bottom + 12) + 'px';
+        panel.style.maxHeight = Math.max(50, innerHeight - box.bottom - 24) + 'px';
+        panel.style.setProperty('--tip', Math.min(width-22,Math.max(22,tip-left)) + 'px');
     }
-    function showMembers(room: Snapshot) {
-        const copy = element('button', 'primary', '复制邀请码');
-        copy.id = 'room-copy';
-        copy.onclick = async () => {
-            try {
-                await ipcRenderer.invoke('room:copy', room.id);
-                copy.textContent = '已复制';
-            } catch (error) { notify(roomError(error)); }
-        };
-        const title = element('div', 'line');
-        title.append(element('h3', '', '一起看 · ' + room.members.length + ' 人'), copy);
-        panel.replaceChildren(title, element('div', 'muted', room.private ? '仅凭邀请码加入' : '同一影视服务器的用户可加入'));
-        for (const member of room.members) {
-            const row = element('div', 'member');
-            row.append(face(member, room.code), element('strong', '', member.nickname));
-            if (member.id === room.id) row.append(element('span', 'muted', '我'));
-            panel.append(row);
+    // 菜单独立挂载避免被标题栏裁剪，标题隐藏时一同收起。
+    function trackHeader() {
+        place();
+        if (!panel.hidden && inPlayer()) frame = requestAnimationFrame(trackHeader);
+    }
+
+    function drawSwitch() {
+        toggle.setAttribute('aria-checked', String(sharing.enabled));
+        toggle.disabled = !loaded || !sharing.configured;
+    }
+
+    function renderPanel() {
+        if (panel.hidden) return;
+        drawSwitch();
+        panel.classList.toggle('player', inPlayer());
+        if (inPlayer()) {
+            panel.replaceChildren();
+            if (session) {
+                const members = element('div','list');
+                for (const member of session.members) {
+                    const row = element('div', 'member');
+                    row.append(face(member,session.code), element('strong','',member.nickname));
+                    if (member.id === session.id) row.append(element('span','muted','我'));
+                    members.append(row);
+                }
+                panel.append(members);
+            }
+            if (!session || publishing) panel.append(sharing.configured ? toggle : settings);
+            panel.append(alert);
+        } else {
+            const head = element('div','line');
+            head.append(element('h3','','一起看'));
+            if (!sharing.configured || listError) head.append(settings);
+            panel.replaceChildren(head, list, alert, toggle);
+            renderList();
         }
         place();
     }
+
+    function renderList() {
+        const key = JSON.stringify([rooms,listError,sharing.configured,loaded]);
+        if (key === lastList) return;
+        lastList = key;
+        if (rooms.length) list.replaceChildren(...rooms.map(room => roomRow(room, joinRoom)));
+        else list.replaceChildren(element('div','empty',listError || (!loaded ? '正在连接…' :
+            !sharing.configured ? '请先设置一起看服务器' : '暂时没有人在共享观看')));
+    }
+
     function update(room?: Snapshot) {
         session = room;
         if (room) {
             trigger.replaceChildren(faces(room.members, room.code));
             trigger.setAttribute('aria-label', '一起看，' + room.members.length + ' 人');
-            if (!panel.hidden) showMembers(room);
+            if (!panel.hidden) renderPanel();
         } else {
             close();
             trigger.innerHTML = icon;
+            trigger.append(badge);
             trigger.setAttribute('aria-label', '一起看');
         }
     }
-    async function connect() {
-        const request = ++revision;
+
+    async function joinRoom(code: string) {
+        if (joining) return;
+        const id = revision;
+        joining = true;
+        alert.textContent = '';
+        panel.setAttribute('aria-busy','true');
         try {
-            const room: Snapshot | null = await ipcRenderer.invoke('room:current');
-            if (room && request === revision) {
-                player?.stop();
-                player = followRoom(room, update, notify);
+            const path: string = await ipcRenderer.invoke('room:enter',code);
+            if (id !== revision) return;
+            close();
+            if (path) location.assign(path);
+        } catch (error) {
+            if (id === revision) alert.textContent = roomError(error);
+        } finally {
+            joining = false;
+            panel.removeAttribute('aria-busy');
+        }
+    }
+
+    // 收起时只刷新角标，展开列表后再加载头像。
+    async function refreshList() {
+        if (!loaded || !sharing.configured || inPlayer() || loading || !anchor.isConnected || (panel.hidden && document.hidden)) return;
+        const id = revision;
+        loading = true;
+        clearTimeout(refresh);
+        const hadError = !!listError;
+        try {
+            const next: Listing[] | null = await ipcRenderer.invoke('room:lobby');
+            if (id !== revision) return;
+            rooms = next || [];
+            listError = '';
+            if (next === null) sharing.configured = false;
+        } catch (error) {
+            if (id !== revision) return;
+            rooms = [];
+            listError = roomError(error);
+        } finally {
+            if (id === revision) {
+                loading = false;
+                badge.hidden = !rooms.length;
+                badge.textContent = rooms.length > 99 ? '99+' : String(rooms.length);
+                if (!panel.hidden) {
+                    if (hadError !== !!listError || !sharing.configured) renderPanel();
+                    else renderList();
+                }
+                refresh = window.setTimeout(refreshList,panel.hidden ? 20000 : 5000);
+            }
+        }
+    }
+
+    function retryPublish(paused: boolean) {
+        clearTimeout(retry);
+        retry = window.setTimeout(() => { retry = undefined; void publish(paused); },15000);
+    }
+
+    function attach(room: Snapshot, owner: boolean) {
+        player?.stop();
+        publishing = owner;
+        player = followRoom(room, next => {
+            update(next);
+            if (!next && owner && sharing.enabled) retryPublish(false);
+        }, notify, owner);
+    }
+
+    async function publish(allowPaused = false) {
+        if (!loaded || !inPlayer() || !sharing.enabled || starting || session || retry !== undefined) return;
+        const video = document.querySelector('video');
+        if (!video || !video.readyState || video.ended || (video.paused && !allowPaused && !video.played.length)) return;
+        const id = revision;
+        starting = true;
+        try {
+            const room: Snapshot = await ipcRenderer.invoke('room:publish',readPlayer(video));
+            if (id === revision && sharing.enabled) {
+                shareError = '';
+                attach(room,true);
             }
         } catch (error) {
-            if (request === revision) {
-                notify(roomError(error));
-                if (/暂时无法连接/.test(roomError(error))) window.setTimeout(() => {
-                    if (request === revision) void connect();
-                }, 1500);
-            }
+            if (id !== revision || !sharing.enabled) return;
+            const message = roomError(error);
+            if (shareError !== message) notify(message);
+            shareError = message;
+            retryPublish(allowPaused);
+        } finally {
+            if (id === revision) starting = false;
         }
     }
-    function lobby() {
-        const view = ++opening;
-        const head = element('div', 'line');
-        const settings = element('a', '', '设置');
-        settings.href = '/v/settings/appearance#fntv-room-settings';
-        head.append(element('h3', '', '一起看'), settings);
-        const form = element('form', 'line');
-        const input = element('input');
-        input.id = 'room-code';
-        input.placeholder = '输入邀请码';
-        input.setAttribute('aria-label', '邀请码');
-        input.autocomplete = 'off';
-        input.spellcheck = false;
-        input.maxLength = 32;
-        const submit = element('button', '', '加入');
-        submit.id = 'room-submit';
-        form.append(input, submit);
-        const hidden = element('input');
-        hidden.type = 'checkbox';
-        hidden.id = 'room-private';
-        const status = element('div', 'muted', '正在查找房间…');
-        const list = element('div');
-        const alert = element('div', 'error');
-        alert.setAttribute('role','alert');
-        panel.replaceChildren(head);
-        async function enter(code?: string) {
-            if (busy) return;
-            busy = true;
-            alert.textContent = '';
-            panel.setAttribute('aria-busy', 'true');
-            try {
-                const video = playerPath.test(location.pathname) && document.querySelector('video');
-                const data = code === undefined ? { hidden: hidden.checked, index: getSelectedSourceIndex(),
-                    state: video && video.readyState ? readPlayer(video) : undefined } : { code };
-                const path: string = await ipcRenderer.invoke('room:enter', data);
-                close();
-                if (path) location.assign(path);
-                else await connect();
-            } catch (error) {
-                if (view === opening) alert.textContent = roomError(error);
-                else notify(roomError(error));
-            } finally {
-                busy = false;
-                panel.removeAttribute('aria-busy');
-                place();
-            }
+
+    async function initialize() {
+        const id = revision;
+        try {
+            const status = await ipcRenderer.invoke('room:sharing');
+            const room = inPlayer() && await ipcRenderer.invoke('room:current');
+            if (id !== revision) return;
+            sharing = status;
+            listError = '';
+            loaded = true;
+            if (room) attach(room,room.publishing);
+            else if (inPlayer()) void publish();
+            else void refreshList();
+            renderPanel();
+        } catch (error) {
+            if (id !== revision) return;
+            listError = roomError(error);
+            renderPanel();
+            if (inPlayer()) notify(listError);
+            retry = window.setTimeout(() => { retry = undefined; void initialize(); },5000);
         }
-        form.onsubmit = e => { e.preventDefault(); void enter(input.value); };
-        if (detailPath.test(route) || playerPath.test(route)) {
-            const start = element('div', 'line');
-            const label = element('label');
-            label.append(hidden, '仅凭邀请码加入');
-            const create = element('button', 'primary', '发起一起看');
-            create.id = 'room-create';
-            create.onclick = () => void enter();
-            start.append(create, label);
-            panel.append(start);
-        }
-        panel.append(form, alert, status, list);
-        place();
-        let last = '';
-        async function load() {
-            try {
-                const rooms: Listing[] | null = await ipcRenderer.invoke('room:lobby');
-                if (view !== opening) return;
-                if (!rooms) {
-                    panel.replaceChildren(head, element('div', 'muted', '请先在设置中填写一起看服务器地址。'));
-                    return;
+    }
+
+    toggle.onclick = async () => {
+        const id = revision;
+        toggle.disabled = true;
+        alert.textContent = '';
+        try {
+            const status = await ipcRenderer.invoke('room:sharing',!sharing.enabled);
+            if (id !== revision) return;
+            sharing = status;
+            if (!sharing.enabled) {
+                clearTimeout(retry);
+                retry = undefined;
+                if (publishing) {
+                    player?.stop();
+                    player = undefined;
+                    publishing = false;
+                    update();
                 }
-                status.textContent = rooms.length ? '正在一起看' : '暂无公开房间，在影片详情或播放器中发起一起看。';
-                const key = JSON.stringify(rooms);
-                if (last !== key) list.replaceChildren(...rooms.map(r => roomRow(r, enter)));
-                last = key;
-            } catch (error) {
-                if (view !== opening) return;
-                status.textContent = roomError(error);
-                list.replaceChildren();
-                last = '';
-            }
-            place();
-            refresh = window.setTimeout(load, 5000);
-        }
-        void load();
-    }
+            } else if (inPlayer()) void publish(true);
+        } catch (error) {
+            if (id === revision) alert.textContent = roomError(error);
+        } finally { drawSwitch(); }
+    };
 
     trigger.onclick = event => {
         event.stopPropagation();
         if (!panel.hidden) return close();
         panel.hidden = false;
+        alert.textContent = '';
         trigger.setAttribute('aria-expanded', 'true');
-        if (session) showMembers(session);
-        else lobby();
+        renderPanel();
+        if (inPlayer()) trackHeader();
+        else void refreshList();
     };
     window.addEventListener('pointerdown', e => {
         if (!panel.hidden && !e.composedPath().includes(layer) && !e.composedPath().includes(anchor)) close();
@@ -273,49 +369,80 @@ function setup() {
         if (e.composedPath().includes(layer) || e.key === 'Escape') e.stopPropagation();
     }, true);
     window.addEventListener('resize', place);
-    window.addEventListener('pagehide', () => { revision++; player?.stop(); close(); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) void refreshList(); });
 
-    function sync() {
-        const path = location.pathname;
-        const video = playerPath.test(path);
-        if (route !== path) {
-            revision++;
+    function reset() {
+        revision++;
+        clearTimeout(refresh);
+        clearTimeout(retry);
+        clearTimeout(expiry);
+        retry = undefined;
+        loaded = starting = loading = publishing = false;
+        player?.stop();
+        player = undefined;
+        sharing = {enabled:false,configured:false};
+        rooms = [];
+        badge.hidden = true;
+        lastList = listError = shareError = '';
+        update();
+        toast.hidden = true;
+        anchor.remove();
+    }
+    window.addEventListener('pagehide', () => { reset(); page = ''; });
+    window.addEventListener('pageshow', sync);
+    document.addEventListener('playing', e => {
+        if (e.target instanceof HTMLVideoElement && inPlayer()) {
+            clearTimeout(expiry);
+            sync();
+            void publish();
+        }
+    },true);
+    document.addEventListener('ended', e => {
+        if (!(e.target instanceof HTMLVideoElement) || !publishing || !session) return;
+        const id = session.id;
+        expiry = window.setTimeout(() => {
+            if (session?.id !== id || !document.querySelector('video')?.ended) return;
             player?.stop();
             player = undefined;
             update();
-            toast.hidden = true;
-            route = path;
-            anchor.remove();
-            if (video) void connect();
+            void ipcRenderer.invoke('room:close',id).catch(() => {});
+        },800);
+    },true);
+
+    function sync() {
+        const path = location.pathname;
+        const video = inPlayer();
+        const key = video ? path + '?' + new URLSearchParams(location.search).get('media_guid') : path;
+        const permitted = /^\/v(?:\/|$)/.test(path) && !/^\/v\/(?:settings|login)(?:\/|$)/.test(path);
+        if (page !== key) {
+            reset();
+            page = key;
+            if (permitted && video) void initialize();
         }
-        if (!/^\/v(?:\/|$)/.test(path) || /^\/v\/(?:settings|login)(?:\/|$)/.test(path)) {
-            anchor.remove(); layer.remove(); return;
-        }
+        if (!permitted) { layer.remove(); return; }
         const fullscreen = document.fullscreenElement;
         const container = fullscreen && fullscreen.tagName !== 'VIDEO' ? fullscreen : document.body;
         if (layer.parentElement !== container) container.append(layer);
         if (video) {
-            if (anchor.parentElement !== container) container.append(anchor);
-            if (anchor.dataset.mode !== 'player') anchor.dataset.mode = 'player';
+            // 与原生播放详情按钮共用 PlayerHeaderLayout 的 flex 行和显隐动画。
+            const info = container.querySelector('.mt-2.flex.size-full.items-center.justify-between > .ml-2.flex.size-7.shrink-0.items-center');
+            if (info && anchor.nextElementSibling !== info) {
+                anchor.dataset.mode = 'player';
+                info.before(anchor);
+            } else if (!info && anchor.isConnected) {
+                anchor.remove();
+                close();
+            }
             player?.attach();
             return;
-        }
-        if (anchor.isConnected && (!detailPath.test(path) || anchor.dataset.mode === 'detail')) return;
-        if (detailPath.test(path)) {
-            const play = document.querySelector('button.semi-button-primary[class*="rounded-full"][class*="min-w-"]')
-                || Array.from(document.querySelectorAll('button.semi-button-primary')).find(b => isSemanticPlayButton(b));
-            if (play?.parentElement) {
-                anchor.dataset.mode = 'detail';
-                const download = play.parentElement.querySelector('#fntv-download-item');
-                (download || play).after(anchor);
-                return;
-            }
         }
         if (anchor.isConnected) return;
         const tools = document.querySelector('.truncate.text-2xl')?.parentElement?.nextElementSibling;
         if (tools?.firstElementChild && tools.classList.contains('gap-base')) {
             anchor.dataset.mode = 'header';
             tools.firstElementChild.after(anchor);
+            if (!loaded) void initialize();
+            else void refreshList();
         }
     }
     registerHook(HookType.OnDomChange, sync);

@@ -7,7 +7,7 @@
 | `src/public/mediaRef.ts` | 通过影视服务器、单片或单集 GUID、媒体源 GUID 定位内容 | 下载和房间共用的类型 |
 | `src/modules/downloads/` | 管理当前设备上按账户区分的下载任务 | 持久化队列、暂停、续传、重试与本地文件管理 |
 | `resource/downloads/` | 在主窗口展示下载列表和分集进度 | 实时进度与速度、本地播放、文件定位与移除 |
-| `src/modules/watch_together/` | 连接房间服务，描述同步播放状态 | 房间列表、邀请、状态同步、断线恢复、昵称与头像 |
+| `src/modules/watch_together/` | 连接房间服务，描述同步播放状态 | 共享观看状态、直接加入、状态同步、断线恢复、昵称与头像 |
 | `services/watch-together/` | 独立构建和运行的 Go 房间服务 | 房间成员管理、播放事件、心跳和 Docker 部署 |
 
 Windows 交接参阅[构建与验收](WINDOWS-BUILD.md)。房间服务的 HTTPS、共享连接密钥与专用 NAS 模式参阅[部署指南](services/watch-together/README.md)。

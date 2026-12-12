@@ -34,7 +34,7 @@ git switch feat/desktop-extensions
 git pull --ff-only origin feat/desktop-extensions
 ```
 
-在仓库根目录执行 `git rev-parse HEAD` 和 `node -p "require('./package.json').version"`，记录实际提交号和版本。本次版本为 `2.6.2-room.7`。
+在仓库根目录执行 `git rev-parse HEAD` 和 `node -p "require('./package.json').version"`，记录实际提交号和版本。本次版本为 `2.6.2-room.8`。
 
 ## 3. 测试并构建
 
@@ -63,11 +63,11 @@ sha256sum "$installer" | tee "$installer.sha256"
 
 ## 4. 验收并交付
 
-1. 这版安装程序应为 `release/飞牛影视_2.6.2-room.7_win_x64.exe`。在 PowerShell 里还可用 `Get-FileHash -Algorithm SHA256 '.\release\飞牛影视_2.6.2-room.7_win_x64.exe'` 复核。交付安装程序和同名 `.sha256` 文件。`win-unpacked` 仅供调试。
+1. 这版安装程序应为 `release/飞牛影视_2.6.2-room.8_win_x64.exe`。在 PowerShell 里还可用 `Get-FileHash -Algorithm SHA256 '.\release\飞牛影视_2.6.2-room.8_win_x64.exe'` 复核。交付安装程序和同名 `.sha256` 文件。`win-unpacked` 仅供调试。
 2. 在测试设备或新用户环境运行安装包。使用空安装目录以免覆盖其他版本。此包没有受信任的发布者签名，安装前核对来源与校验值，遵守设备策略。
 3. 确认安装目录中有 `飞牛影视.exe`、`resources/app.asar`、`third_party/fntv-mpv/mpv.exe` 和 `third_party/proxy/proxy.exe`。启动后应显示「飞牛影视」，能登录媒体库并播放视频。
 4. 有实机联调条件时，从管理员私下获取 `.fntv-room.json`。先用自己的影视地址和账号登录，再进入「设置 → 一起看 → 导入配置」，确认地址后点「保存地址」。上传 JPG、PNG 或 WebP，点「保存资料」，重新打开设置确认头像仍在。
-5. 用另一台设备的独立账号登录同一个影视库。双方都需有同一片源的播放权限。用内置网页播放器建私密房并凭邀请码加入，检查头像、暂停、跳转、恢复和返回退房。房间服务只同步状态，不能代替影视服务提供影片。
+5. 用另一台设备的独立账号登录同一个影视库。双方都需有同一片源的播放权限。一端从首页双人图标打开「共享我的观看状态」，用内置网页播放器正常播放。另一端从同一入口核对头像、片名和集数，直接点「加入」。验证暂停、跳转、恢复、返回退出和标题栏显隐。关闭共享后再次播放，确认不再出现在另一端的列表。房间服务只同步状态，不能代替影视服务提供影片。
 6. 交接时记录分支、提交号、版本、安装包路径、SHA-256、各项测试结果和未验证项。私密配置、密钥和 NAS 凭证都应留在仓库、安装包和测试报告之外。
 
 ## 常见问题

@@ -1,8 +1,8 @@
 services:
   watch-together:
-    image: fntv-watch-together:2.6.2-room.7
+    image: fntv-watch-together:2.6.2-room.8
     build:
       context: .
       args:
-        VERSION: 2.6.2-room.7
+        VERSION: 2.6.2-room.8
     pull_policy: build

@@ -33,6 +33,18 @@ const nas = http.createServer((req, res) => {
         if (req.headers.range) { res.statusCode = 206; res.setHeader('Content-Range', `bytes ${start}-${media.length-1}/${media.length}`); }
         res.end(media.subarray(start)); return;
     }
+    if (req.url.endsWith('/v/api/v1/play/info')) {
+        let body = '';
+        req.on('data',chunk=>{body+=chunk});
+        req.on('end',()=>{
+            const data=body.includes('ep2') ?
+                {guid:'ep2',media_guid:'m1',type:'Episode',item:{type:'Episode',title:'新的旅程',tv_title:'测试剧集',season_number:1,episode_number:2,play_item_guid:'ep2'}} :
+                {guid:'ep1',media_guid:'m1',type:'Movie',ts:4,item:{title:'测试影片',duration:60,play_item_guid:'ep1'}};
+            res.setHeader('Content-Type','application/json');
+            res.end(JSON.stringify({code:0,data}));
+        });
+        return;
+    }
     if (req.url.startsWith('/v/api/')) {
         res.setHeader('Content-Type','application/json');
         const data = req.url.includes('stream/list') ?
@@ -42,7 +54,9 @@ const nas = http.createServer((req, res) => {
     }
     res.setHeader('Content-Type','text/html; charset=utf-8');
     res.end('<body style="background:#19191b;color:#eee;font:16px sans-serif">' +
-        (req.url.startsWith('/v/video/') ? '<video controls autoplay muted src="/v/api/v1/media/range/m1?play='+(++videoLoads)+'"></video>' :
+        (req.url.startsWith('/v/video/') ? '<div class="xgplayer"><div id="test-title" class="mt-2 flex size-full items-center justify-between" style="display:flex;align-items:center;height:28px;margin:21px 20px 16px">' +
+        '<div style="flex:1">测试影片</div><div id="test-info" class="ml-2 flex size-7 shrink-0 items-center" style="margin-left:8px;display:flex;align-items:center;width:28px;height:28px">ⓘ</div></div>' +
+        '<video controls autoplay muted src="/v/api/v1/media/range/m1?play='+(++videoLoads)+'"></video></div>' :
         '<header style="display:flex;justify-content:space-between;padding:32px"><div><div class="truncate text-2xl">首页</div></div>' +
         '<div class="gap-base" style="display:flex;gap:16px"><div>搜索</div><div>账号</div><div>设置</div></div></header>' +
         '<a href="/v/settings/appearance">外观</a><main><div class="trim-ui__scrollbar--list-specific"></div><button class="semi-button-primary rounded-full min-w-20">播放</button></main>'));
@@ -163,6 +177,11 @@ async function run() {
     assert.ok((await withId('room-lobby')).includes('小北'));
     await checkLayout('room-trigger');
     await checkLayout('room-lobby');
+    assert.equal(await withId('room-code'),undefined);
+    assert.equal(await withId('room-create'),undefined);
+    assert.ok(!(await withId('room-lobby')).includes('邀请码'));
+    assert.equal(await withId('room-sharing','function(){return this.getAttribute("aria-checked")}'),'false');
+    if (process.env.ROOM_SHOTS) fs.writeFileSync(join(process.env.ROOM_SHOTS,'home.png'),(await web.capturePage({x:win.getContentSize()[0]-520,y:0,width:520,height:340})).toPNG());
     available = false;
     await click('room-join-'+first.code);
     await until(async()=>(await withId('room-lobby'))?.includes('无法播放'),'片源权限');
@@ -176,6 +195,17 @@ async function run() {
     assert.equal(uploaded.avatar,'photo');
     assert.match(await host.photo(first.code,uploaded.id),/^data:image\/jpeg;base64,/);
     await until(()=>withId('room-trigger',preview),'房间内显示上传头像');
+    const aligned='function(){const r=this.getBoundingClientRect(), info=document.getElementById("test-info").getBoundingClientRect();return Math.abs(r.y+r.height/2-info.y-info.height/2)<.5 && r.right<info.left}';
+    assert.ok(await withId('room-trigger',aligned),'头像与播放详情按钮垂直居中');
+    await click('room-trigger');
+    assert.ok(!(await withId('room-lobby')).includes('邀请码'));
+    assert.ok((await withId('room-lobby')).includes('小北'));
+    if (process.env.ROOM_SHOTS) fs.writeFileSync(join(process.env.ROOM_SHOTS,'player.png'),(await web.capturePage({x:win.getContentSize()[0]-420,y:0,width:420,height:260})).toPNG());
+    await web.executeJavaScript('document.getElementById("test-title").style.opacity="0"');
+    await until(()=>withId('room-lobby','function(){return this.hidden}'),'标题隐藏时收起菜单');
+    assert.equal(await withId('room-trigger','function(){return this.checkVisibility({checkOpacity:true})}'),false);
+    await web.executeJavaScript('document.getElementById("test-title").style.opacity="1"');
+    assert.ok(await withId('room-trigger',aligned),'标题恢复后头像对齐');
     await host.control('play',{position:19,paused:false,rate:1});
     await until(()=>playing('!v.paused && v.currentTime>=19'),'远端播放');
     await playing('(v.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true})),v.pause())');
@@ -204,51 +234,83 @@ async function run() {
     await until(()=>library.list()[0]?.state==='completed','下载测试原片');
     const downloadedAt = videoRequests;
     await web.session.clearCache();
+    await win.loadURL(origin+'/v/');
+    await until(()=>withId('room-trigger','function(){return true}'),'返回首页');
+    await click('room-trigger');
+    const shared = value => withId('room-sharing','function(){return !this.disabled && this.getAttribute("aria-checked")==="'+value+'"}');
+    await until(()=>shared(false),'主动加入不会开启后续共享');
+    await click('room-sharing');
+    await until(()=>shared(true),'首页共享已开启');
     await win.loadURL(origin+'/v/movie/ep1');
-    await until(()=>withId('room-trigger','function(){return true}'),'详情入口');
-    await click('room-trigger'); await click('room-create');
-    await until(()=>web.getURL().includes('/v/video/ep1'),'建房');
-    await until(async()=>(await host.list()).length===2,'公开房间');
-    await until(()=>playing('v.readyState>=2 && !v.paused && v.currentTime>=4'),'从观看记录开始播放本地原片');
+    await delay(120);
+    assert.equal((await host.list()).length,1,'详情页不公开观看状态');
+    await win.loadURL(origin+'/v/video/ep1?media_guid=m1');
+    await until(()=>playing('v.readyState>=2 && !v.paused'),'普通播放');
+    await until(async()=>(await host.list()).length===2,'自动共享');
+    await until(()=>withId('room-trigger',preview),'播放中自动显示头像');
+    await playing('(v.currentTime=24,v.pause(),true)');
+    await until(()=>playing('v.paused && Math.abs(v.currentTime-24)<.2'),'保留本机续播位置');
     assert.equal(videoRequests,downloadedAt,'完整原片应走本地');
     await until(()=>localMediaResponses>0,'本地原片流响应');
+    const mine=(await host.list()).find(r=>r.code!==first.code);
+    assert.ok(mine && mine.members[0].nickname==='测试用户');
+    const friend=new RoomClient(address,origin,{nickname:'朋友',avatar:'koala'});
+    await friend.join(mine.code);
+    await until(async()=>{
+        const state=await friend.watch(0);
+        return state.paused && Math.abs(state.position-24)<.5;
+    },'好友直接加入同步进度');
+    await friend.control('seek',{position:13,paused:true,rate:1});
+    await until(()=>playing('v.paused && Math.abs(v.currentTime-13)<.5'),'被加入后同步对方跳转');
+    await friend.leave();
+    await win.loadURL(origin+'/v/video/ep2?media_guid=m1');
+    await until(async()=>{
+        const list=await host.list();
+        return list.length===2 && list.some(r=>r.title==='测试剧集 · 第1季 · 第2集') && !list.some(r=>r.code===mine.code);
+    },'切集后旧状态消失，列表显示新剧名和季集');
+    await until(()=>withId('room-trigger',preview),'切集后共享成员显示');
+    await web.executeJavaScript('document.getElementById("test-title").style.display="none"');
+    assert.ok(await withId('room-trigger','function(){return !this.getClientRects().length}'),'控制栏收起时头像也收起');
+    await web.executeJavaScript('document.getElementById("test-title").style.display="flex"');
+    assert.ok(await withId('room-trigger',aligned),'控制栏显示后位置正确');
     await win.loadURL(origin+'/v/');
     await until(async()=>(await host.list()).length===1,'返回后空房清理');
-    const friend = new RoomClient(address,origin,{nickname:'朋友',avatar:'koala'});
-    const secret = await friend.create({item:'ep1',media:'m1',title:'私密影片',position:21,paused:true,rate:1},true);
+    await until(()=>withId('room-trigger','function(){return true}'),'首页共享状态');
     await click('room-trigger');
-    await until(async()=>(await withId('room-lobby'))?.includes('测试影片'),'刷新房间');
-    assert.ok(!(await withId('room-lobby')).includes('私密影片'));
-    await withId('room-code','function(){this.value="'+secret.code+'"}');
-    await click('room-submit');
-    await until(()=>playing('v.paused && Math.abs(v.currentTime-21)<.3'),'邀请码加入');
-    await click('room-trigger');
-    assert.ok((await withId('room-lobby')).includes('复制邀请码'));
-    assert.equal(videoRequests,downloadedAt);
-    await until(()=>localMediaResponses>=2,'受邀端以本地原片同步');
+    await until(()=>shared(true),'返回后保留开关');
+    await until(()=>withId('room-join-'+first.code,'function(){return true}'),'直接加入已有观看');
+    await click('room-join-'+first.code);
+    await until(()=>web.getURL().includes('/v/video/ep1'),'开启共享后加入');
+    await until(()=>playing('v.paused && Math.abs(v.currentTime-15)<.5'),'进入同一房间');
+    await until(()=>localMediaResponses>=2,'加入后原片来自本地');
+    assert.equal((await host.list()).length,1,'加入时不能额外开房');
     await web.executeJavaScript('history.pushState(null, "", "/v/"); document.querySelector("video").remove()');
-    await until(async()=>(await friend.watch(0)).members.length===1,'单页返回自动退房');
-    // 已播放一段时间后从播放器原地建房，保留当前画面。用测试剪贴板，避免干扰用户。
-    const { clipboard } = require('electron');
-    let copied = '';
-    clipboard.writeText = text => { copied = text; };
+    await until(async()=>(await host.watch(0)).members.length===3,'单页返回自动退房');
     await win.loadURL(origin+'/v/video/ep1?media_guid=m1');
-    await until(()=>playing('v.readyState>=2'),'单人播放器就绪');
-    await playing('(v.pause(),v.currentTime=26)');
+    await until(()=>withId('room-trigger',preview),'普通播放再次自动共享');
     await click('room-trigger');
-    await click('room-private');
-    await click('room-create');
-    await until(()=>withId('room-trigger',preview),'播放中建房');
+    await until(()=>shared(true),'播放中查看开关');
+    await click('room-sharing');
+    await until(async()=>(await host.list()).length===1,'关闭后撤销公开状态');
+    assert.ok(await playing('!v.paused'),'关闭共享继续本机播放');
+    await win.loadURL(origin+'/v/video/ep1?media_guid=m1');
+    await until(()=>playing('v.readyState>=2 && !v.paused'),'关闭后继续正常播放');
+    await playing('(v.pause(),v.currentTime=26,true)');
     await click('room-trigger');
-    await click('room-copy');
-    await until(()=>copied.length===13,'复制邀请码');
-    assert.equal((await host.list()).length,1,'邀请房间应保持隐藏');
+    await until(()=>shared(false),'关闭状态在新页面保留');
+    assert.equal((await host.list()).length,1);
+    await click('room-sharing');
+    await until(()=>withId('room-trigger',preview),'播放中打开共享');
+    const next=(await host.list()).find(r=>r.code!==first.code);
+    assert.ok(next);
     const guest = new RoomClient(address,origin,{nickname:'新朋友',avatar:'fox'});
-    const joined = await guest.join(copied);
-    assert.ok(joined.private && joined.paused && Math.abs(joined.position-26)<.3,'原地建房保留暂停和当前进度');
+    const joined=await guest.join(next.code);
+    assert.ok(!joined.private && joined.paused && Math.abs(joined.position-26)<.3,'原地共享保留暂停和当前进度');
     await guest.leave();
     await win.loadURL(origin+'/v/');
-    console.log('桌面端已通过建房、发现、权限、私密邀请、双向控制、断线恢复、头像、返回和本地原片测试');
+    await until(async()=>(await host.list()).length===1,'最后一人返回清理');
+    await win.loadURL('about:blank');
+    console.log('桌面端已通过共享开关、切集、直接加入、标题对齐与显隐、权限、双向控制、断线恢复、头像、返回和本地原片测试');
 }
 process.on('uncaughtException',e=>{console.error(e);finish(1)});
 run().then(()=>finish(0),e=>{console.error(e);finish(1)});

@@ -12,11 +12,12 @@ const verbs = {
 };
 
 export function followRoom(initial: Snapshot, update: (value?: Snapshot) => void,
-    notify: (text: string, actor?: Member) => void) {
+    notify: (text: string, actor?: Member) => void, publishing = false) {
     let latest = initial;
     let current: HTMLVideoElement | undefined;
     let binding: ReturnType<typeof bindPlayer> | undefined;
     let pending = 0;
+    let deferredRemote = false;
     let closed = false;
     let reconnecting = false;
 
@@ -33,8 +34,15 @@ export function followRoom(initial: Snapshot, update: (value?: Snapshot) => void
         }
         if (events.some(e => e.action === 'join' || e.action === 'leave')) update(next);
         // 控制回执与长轮询可能交错返回，不能用较早的回执覆盖本机刚发出的操作。
-        if (!pending) binding?.apply(next, reconnecting || events.some(e => e.actor.id !== next.id &&
-            e.action !== 'join' && e.action !== 'leave'));
+        const lastControl = events.filter(e => e.action !== 'join' && e.action !== 'leave').at(-1);
+        if (lastControl) deferredRemote = lastControl.actor.id !== next.id;
+        if (!pending && binding) {
+            // 单人共享保留飞牛的续播点。有人刚加入时，以当前画面校正其起播位置。
+            if (publishing && !deferredRemote && (next.members.length === 1 || events.some(e => e.action === 'join'))) {
+                if (!events.length || events.some(e => e.action === 'join')) binding.publish(next);
+            } else binding.apply(next, reconnecting || deferredRemote);
+            deferredRemote = false;
+        }
         if (reconnecting) notify('已恢复同步');
         reconnecting = false;
     }
@@ -60,7 +68,8 @@ export function followRoom(initial: Snapshot, update: (value?: Snapshot) => void
             failed(error);
             return;
         } finally { pending--; }
-        accept(result);
+        // 远端较新的操作可能先于本地回执到达，等最后一个在途操作完成再应用。
+        accept(result.version < latest.version ? latest : result);
     }
     async function poll() {
         while (!closed) {
@@ -82,8 +91,9 @@ export function followRoom(initial: Snapshot, update: (value?: Snapshot) => void
         binding?.close();
         current = document.querySelector('video') || undefined;
         if (current) {
-            binding = bindPlayer(current, control, notify);
-            binding.apply(latest);
+            binding = bindPlayer(current, control, notify, publishing);
+            if (publishing) binding.publish(latest);
+            else binding.apply(latest);
         }
     }
 

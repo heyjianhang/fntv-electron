@@ -59,3 +59,27 @@ export function saveRoomAddress(userData: string, serverId: string, address: str
     writeFileSync(temp, encrypted ? address + '\n' + encrypted : address, { mode: 0o600 });
     renameSync(temp, file);
 }
+
+// 共享是对当前账号和房间服务的授权。修改头像或切换服务时不能把授权带给别人。
+function sharingFile(userData: string, account: Account): string {
+    return join(userData, 'room-profiles', profileScope(account) + '.sharing');
+}
+
+export function readSharing(userData: string, account: Account, address: string): boolean {
+    if (!address) return false;
+    try {
+        return readFileSync(sharingFile(userData, account), 'utf8') === address;
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+        throw error;
+    }
+}
+
+export function saveSharing(userData: string, account: Account, address: string, enabled: boolean): void {
+    if (enabled && !address) throw new Error('请先设置一起看服务器');
+    mkdirSync(join(userData, 'room-profiles'), { recursive: true });
+    const file = sharingFile(userData, account);
+    const temp = file + '.' + randomUUID() + '.tmp';
+    writeFileSync(temp, enabled ? address : '', { mode: 0o600 });
+    renameSync(temp, file);
+}

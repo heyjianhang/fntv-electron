@@ -1,11 +1,11 @@
-import { app, clipboard, type IpcMainInvokeEvent } from 'electron';
+import { app, type IpcMainInvokeEvent } from 'electron';
 import { getMainWindow } from '../../common/mainwin';
 import { roomKey } from '../../common/roomConnection';
 import { activeAccount } from '../../common/downloads';
 import { registerHandler } from '../core/ipcHandler';
 import { ApiService } from '../../../modules/fn_api/api';
 import { RoomClient } from '../../../modules/watch_together/client';
-import { readProfile, readRoomAddress, profileScope } from '../../../modules/watch_together/profileStore';
+import { readProfile, readRoomAddress, profileScope, readSharing, saveSharing } from '../../../modules/watch_together/profileStore';
 import { memberProfile } from '../../../modules/watch_together/profile';
 import { validId, validState, type Action, type PlayerState, type MediaRef } from '../../../modules/watch_together/protocol';
 
@@ -15,8 +15,10 @@ interface Session extends MediaRef {
     code: string;
     scope: string;
     address: string;
+    publishing: boolean;
 }
-type Enter = { code: string } | { hidden: boolean; index: number; state?: PlayerState };
+type Enter = { code: string } | { state: PlayerState };
+let sharingRevision = 0;
 let active: Session | undefined;
 let opening = false;
 
@@ -61,9 +63,17 @@ function current(event: IpcMainInvokeEvent, id: string): Session {
 async function enter(event: IpcMainInvokeEvent, input: Enter) {
     const ctx = context(event);
     if (active || opening) throw new Error('已在房间中，返回后可切换房间');
+    const publishing = 'state' in input;
+    const revision = sharingRevision;
+    const ensureShared = () => {
+        if (publishing && (revision !== sharingRevision || !readSharing(ctx.dir, ctx.account, ctx.address)))
+            throw new Error('共享已关闭');
+    };
+    ensureShared();
     const client = clientFor(ctx);
     const api = new ApiService(ctx.account.serverId, ctx.account.token);
     const verify = () => {
+        ensureShared();
         const latest = context(event);
         if (latest.scope !== ctx.scope || latest.address !== ctx.address || latest.url.href !== ctx.url.href)
             throw new Error('页面或账号已切换');
@@ -71,32 +81,28 @@ async function enter(event: IpcMainInvokeEvent, input: Enter) {
     opening = true;
     try {
         // 仅用当前用户的 NAS 权限解析标识。绝不执行房间服务器提供的 URL 或路径。
-        const invite = 'code' in input ? await client.inspect(input.code) : undefined;
-        const id = invite?.item || /^\/v\/(?:movie|tv(?:\/episode|\/season)?|episode|other|detail|item|video)\/([\w-]+)\/?$/.exec(ctx.url.pathname)?.[1];
-        if (!validId(id)) throw new Error('请在影片详情或播放页发起一起看');
+        const source = 'code' in input ? await client.inspect(input.code) : undefined;
+        const id = source?.item || /^\/v\/video\/([\w-]+)\/?$/.exec(ctx.url.pathname)?.[1];
+        if (!validId(id) || ('state' in input && !validState(input.state))) throw new Error('请在播放时共享');
         const { data: info, success } = await api.getPlayInfo(id);
         if (!success || !info?.item) throw new Error('本账号无权播放该影片或影片已移除');
         const item = info.item.play_item_guid || info.guid;
-        if (!validId(item) || (invite && invite.item !== item)) throw new Error('当前账号找不到同一集影片');
+        if (!validId(item) || id !== item) throw new Error('当前账号找不到同一集影片');
         const streamList = await api.getStreamList(item);
         const streams = streamList.success && streamList.data?.video_streams || [];
-        const selection = 'index' in input && Number.isSafeInteger(input.index) ? streams[input.index] : undefined;
-        const inVideo = ctx.url.pathname.startsWith('/v/video/');
-        const media = invite?.media || (inVideo && (ctx.url.searchParams.get('media_guid') || info.media_guid))
-            || selection?.media_guid || info.media_guid;
+        const media = source?.media || ctx.url.searchParams.get('media_guid') || info.media_guid;
         if (!validId(media) || !streams.some(s => s.media_guid === media)) throw new Error('当前账号无法播放房间所选片源');
-        const title = info.type === 'Episode' && info.item.tv_title
-            ? info.item.tv_title + ' · 第' + info.item.season_number + '季 第' + info.item.episode_number + '集'
+        const title = info.item.tv_title && (info.type === 'Episode' || info.item.type === 'Episode')
+            ? [info.item.tv_title, info.item.season_number != null ? '第' + info.item.season_number + '季' : '',
+                info.item.episode_number != null ? '第' + info.item.episode_number + '集' : info.item.title].filter(Boolean).join(' · ')
             : info.item.title || '未命名影片';
-        const saved = Number(info.ts ?? info.item.watched_ts) || 0;
-        const state = 'state' in input && inVideo && input.state && validState(input.state) ? input.state :
-            { paused: false, rate: 1, position: saved > 0 && saved < info.item.duration * 0.98 ? saved : 0 };
         verify();
         const snapshot = 'code' in input ? await client.join(input.code)
-            : await client.create({ item, media, title, ...state }, input.hidden === true);
+            : await client.create({ item, media, title, position: input.state.position, paused: input.state.paused, rate: input.state.rate }, false);
         verify();
-        active = { item, media, client, scope: ctx.scope, address: ctx.address, id: snapshot.id, code: snapshot.code };
-        // 保留飞牛内置播放器、下载原片拦截与各自的观看记录。
+        active = { item, media, client, scope: ctx.scope, address: ctx.address, id: snapshot.id, code: snapshot.code, publishing };
+        if (publishing) return snapshot;
+        // 加入时复用内置播放器、下载原片拦截与各自的观看记录。
         return matches(active, ctx.url) ? '' : '/v/video/' + item + '?media_guid=' + media;
     } catch (error) {
         void client.leave().catch(() => {});
@@ -131,7 +137,19 @@ export function init(): void {
         if (context(event).scope !== ctx.scope) throw new Error('账号已切换');
         return photo;
     }, handle);
-    registerHandler('room:enter', enter, handle);
+    registerHandler('room:sharing', (event: IpcMainInvokeEvent, enabled?: boolean) => {
+        const { dir, account, address } = context(event);
+        if (typeof enabled === 'boolean') {
+            saveSharing(dir, account, address, enabled);
+            if (!enabled) {
+                sharingRevision++;
+                if (active?.publishing) leave();
+            }
+        }
+        return { enabled: readSharing(dir, account, address), configured: Boolean(address) };
+    }, handle);
+    registerHandler('room:enter', (event: IpcMainInvokeEvent, code: string) => enter(event, {code}), handle);
+    registerHandler('room:publish', (event: IpcMainInvokeEvent, state: PlayerState) => enter(event, {state}), handle);
     registerHandler('room:current', async (event: IpcMainInvokeEvent) => {
         const { url } = context(event);
         if (!active || !matches(active, url)) return null;
@@ -139,7 +157,7 @@ export function init(): void {
         try {
             const snapshot = await room.client.watch(0);
             current(event, room.id);
-            return snapshot;
+            return { ...snapshot, publishing: room.publishing };
         } catch (error) {
             if (active !== room) return null;
             if (error instanceof Error && !error.message.includes('暂时无法连接')) leave();
@@ -163,9 +181,6 @@ export function init(): void {
         const result = await current(event, id).client.control(action, state);
         current(event, id);
         return result;
-    }, handle);
-    registerHandler('room:copy', (event: IpcMainInvokeEvent, id: string) => {
-        clipboard.writeText(current(event, id).code);
     }, handle);
     registerHandler('room:close', (event: IpcMainInvokeEvent, id: string) => {
         if (!active || active.id !== id) return;
