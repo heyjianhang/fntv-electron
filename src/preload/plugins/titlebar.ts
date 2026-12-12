@@ -16,7 +16,6 @@ function injectTitleBar(): void {
         height:32px;
         width:100vw;
         background:rgba(255,255,255,0)!important;
-        backdrop-filter: blur(12px)!important;
         -webkit-app-region:drag;
         position:fixed;
         top:0;

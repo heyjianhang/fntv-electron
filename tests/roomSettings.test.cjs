@@ -30,12 +30,14 @@ test('测试连接使用路径前缀并校验版本及服务身份', async t => 
         assert.equal(req.headers.authorization, undefined);
         res.setHeader('Content-Type','application/json');
         res.end(JSON.stringify(req.url === '/room/healthz' ?
-            {service:'fntv-watch-together', version:1, release:'2.6.2-room.1'} : {service:'another'}));
+            {service:'fntv-watch-together', version:1, rooms:1, release:'2.6.2-room.1'} :
+            req.url==='/old/healthz' ? {service:'fntv-watch-together',version:1} : {service:'another'}));
     });
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
     t.after(()=>new Promise(resolve=>server.close(resolve)));
     const host = 'http://127.0.0.1:' + server.address().port;
     assert.equal(await roomServiceVersion(host+'/room/'),'2.6.2-room.1');
+    await assert.rejects(roomServiceVersion(host+'/old'), /升级/);
     await assert.rejects(roomServiceVersion(host), /不是一起看/);
     assert.throws(()=>normalizeRoomAddress('https://user:pass@localhost/'));
     assert.throws(()=>normalizeRoomAddress('file:///tmp'));

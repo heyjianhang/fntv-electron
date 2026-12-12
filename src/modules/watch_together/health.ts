@@ -17,6 +17,7 @@ export async function roomServiceVersion(address: string): Promise<string> {
     const data = await response.json().catch(() => null);
     if (data?.service !== 'fntv-watch-together') throw new Error('这个地址不是一起看服务');
     if (data.version !== 1) throw new Error('服务协议不兼容，请更新客户端或服务端');
+    if (data.rooms !== 1) throw new Error('请升级一起看服务，当前版本不支持房间');
     return typeof data.release === 'string' && data.release ? data.release : '协议 v1';
 }
 

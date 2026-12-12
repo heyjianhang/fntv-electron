@@ -1,0 +1,94 @@
+import { ipcRenderer } from 'electron';
+import { bindPlayer } from '../modules/watch_together/player';
+import type { Action, Member, PlayerState, Snapshot } from '../modules/watch_together/protocol';
+
+export function roomError(error: unknown): string {
+    return String(error instanceof Error ? error.message : error).split('Error: ').pop() || '一起看连接失败';
+}
+
+const verbs = {
+    join: '加入了房间', leave: '离开了房间', play: '继续播放', pause: '暂停了播放',
+    ended: '播放结束', seek: '快进了', rewind: '快退了', rate: '调整了倍速',
+};
+
+export function followRoom(initial: Snapshot, update: (value?: Snapshot) => void,
+    notify: (text: string, actor?: Member) => void) {
+    let latest = initial;
+    let current: HTMLVideoElement | undefined;
+    let binding: ReturnType<typeof bindPlayer> | undefined;
+    let pending = 0;
+    let closed = false;
+    let reconnecting = false;
+
+    function stop() {
+        closed = true;
+        binding?.close();
+    }
+    function accept(next: Snapshot) {
+        if (closed || next.version < latest.version) return;
+        const events = next.events.filter(e => e.version > latest.version);
+        latest = next;
+        for (const { actor, action } of events) {
+            if (actor.id !== next.id && Object.hasOwn(verbs, action)) notify(verbs[action], actor);
+        }
+        if (events.some(e => e.action === 'join' || e.action === 'leave')) update(next);
+        // 控制回执与长轮询可能交错返回，不能用较早的回执覆盖本机刚发出的操作。
+        if (!pending) binding?.apply(next, reconnecting || events.some(e => e.actor.id !== next.id &&
+            e.action !== 'join' && e.action !== 'leave'));
+        if (reconnecting) notify('已恢复同步');
+        reconnecting = false;
+    }
+    function failed(error: unknown) {
+        if (closed) return;
+        const message = roomError(error);
+        if (/过期|已离开|不存在|无效|已结束/.test(message)) {
+            stop();
+            update();
+            notify(message);
+            void ipcRenderer.invoke('room:close', initial.id).catch(() => {});
+        } else if (!reconnecting) {
+            reconnecting = true;
+            notify('连接中断，正在重连…');
+        }
+    }
+    async function control(action: Action, state: PlayerState) {
+        pending++;
+        let result: Snapshot;
+        try {
+            result = await ipcRenderer.invoke('room:control', initial.id, action, state);
+        } catch (error) {
+            failed(error);
+            return;
+        } finally { pending--; }
+        accept(result);
+    }
+    async function poll() {
+        while (!closed) {
+            try {
+                const value: Snapshot | null = await ipcRenderer.invoke('room:watch', initial.id, latest.version);
+                if (!value) {
+                    if (!closed) { stop(); update(); }
+                    return;
+                }
+                accept(value);
+            } catch (error) {
+                failed(error);
+                if (!closed) await new Promise(resolve => setTimeout(resolve, 1200));
+            }
+        }
+    }
+    function attach() {
+        if (closed || current?.isConnected) return;
+        binding?.close();
+        current = document.querySelector('video') || undefined;
+        if (current) {
+            binding = bindPlayer(current, control, notify);
+            binding.apply(latest);
+        }
+    }
+
+    update(initial);
+    attach();
+    void poll();
+    return { stop, attach };
+}
