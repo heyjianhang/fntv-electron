@@ -1,6 +1,6 @@
 {
     "name": "fntv-together",
-    "version": "2.6.2-room.6",
+    "version": "2.6.2-room.7",
     "description": "A fntv app built with Electron",
     "main": "dest/main/main.js",
     "scripts": {
@@ -66,8 +66,8 @@
             "output": "release"
         },
         "icon": "build/icon.ico",
-        "productName": "飞牛影视一起看",
-        "artifactName": "FNTV-Together_${version}_${os}_${arch}.${ext}",
+        "productName": "飞牛影视",
+        "artifactName": "飞牛影视_${version}_${os}_${arch}.${ext}",
         "appId": "io.github.heyjianhang.fntv",
         "afterPack": "./scripts/mac-build-uuid.cjs",
         "compression": "normal",
@@ -137,7 +137,7 @@
             }
         },
         "dmg": {
-            "title": "FNTV Together ${version}",
+            "title": "飞牛影视 ${version}",
             "icon": "build/icon.icns",
             "window": {
                 "width": 540,

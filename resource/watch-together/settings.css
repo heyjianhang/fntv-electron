@@ -16,3 +16,12 @@ output.error { color:var(--semi-color-danger,#f27979); }
 .avatars { display:flex;gap:9px;flex-wrap:wrap; }
 .avatars button { border-radius:50%;width:38px;height:38px;padding:0;color:white;font-size:20px; }
 .avatars button[aria-pressed=true] { outline:2px solid var(--semi-color-primary,#1677ff);outline-offset:2px; }
+header { display:flex;align-items:center;justify-content:space-between;margin-bottom:14px; }
+header h2 { margin:0; }
+label[for="room-key"] { margin-top:12px; }
+.portrait { display:flex;align-items:center;gap:16px;margin:3px 0 15px; }
+#avatar-preview { flex:none;width:68px;height:68px;border-radius:50%;display:grid;place-items:center;overflow:hidden;color:white;font-size:28px; }
+#avatar-preview img { width:100%;height:100%;object-fit:cover; }
+.portrait small { display:block;color:var(--semi-color-text-2,#aaa);font-size:12px;margin-top:6px; }
+input[type=file][hidden],button[hidden] { display:none; }
+.avatars button { width:32px;height:32px;min-height:32px;font-size:17px; }

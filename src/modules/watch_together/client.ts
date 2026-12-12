@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
+import { roomRequest } from './transport';
 import { normalizeRoomAddress } from './health';
-import type { RoomProfile } from './profile';
+import { isAvatarPhoto, type RoomProfile } from './profile';
 import { inviteCode, validId, validState, type Action, type Listing, type MediaRef, type Member,
     type PlayerState, type RoomMovie, type Snapshot } from './protocol';
 
@@ -19,7 +20,7 @@ export class RoomClient {
     private seq = 0;
     private readonly cancel = new AbortController();
 
-    constructor(address: string, server: string, private readonly profile: RoomProfile) {
+    constructor(address: string, server: string, private readonly profile: RoomProfile, private readonly serviceKey = '') {
         this.root = normalizeRoomAddress(address) + '/v1/rooms/';
         this.library = createHash('sha256').update(server.replace(/\/+$/, '')).digest('hex');
     }
@@ -28,10 +29,11 @@ export class RoomClient {
         const headers: Record<string, string> = { 'Content-Type': 'application/json', 'X-FNTV-Library': this.library };
         if (this.key) headers.Authorization = 'Bearer ' + this.key;
         const timeout = AbortSignal.timeout(op === 'watch' ? 9000 : 5000);
-        const response = await fetch(this.root + op, {
-            method: 'POST', redirect: 'error', credentials: 'omit', headers, body: JSON.stringify(data),
-            signal: op === 'watch' ? AbortSignal.any([timeout, this.cancel.signal]) : timeout,
-        }).catch(() => { throw new Error('一起看服务暂时无法连接'); });
+        const signal = op === 'watch' ? AbortSignal.any([timeout, this.cancel.signal]) : timeout;
+        const response = await roomRequest(this.root + op, this.serviceKey, signal, headers, JSON.stringify(data)).catch(() => { throw new Error('一起看服务暂时无法连接'); });
+        if (response.status === 403) throw new Error('一起看连接密钥无效，请在设置中更新');
+        if (response.status === 400 && (op === 'join' || op === 'create') && isAvatarPhoto(this.profile.avatar))
+            throw new Error('头像上传失败，请确认一起看服务已升级到 room.7');
         if (response.status === 401) throw new Error('房间连接已过期');
         if (response.status === 404) throw new Error(op === 'list' || op === 'create' ? '请升级一起看服务以支持房间' : '房间不存在或已结束');
         if (response.status === 409) throw new Error('房间已满，请稍后再试');
@@ -44,6 +46,13 @@ export class RoomClient {
         if (!Array.isArray(rooms) || rooms.length > 128 || !rooms.every(r => r && typeof r.title === 'string'
             && r.title.length <= 400 && members(r.members) && inviteCode(r.code) === r.code)) throw new Error('房间列表格式异常');
         return rooms;
+    }
+
+    async photo(code: string, member: string): Promise<string> {
+        if (!validId(member)) throw new Error('成员标识无效');
+        const result = await this.post<{image: string}>('avatar', {code:inviteCode(code), member});
+        if (!isAvatarPhoto(result.image)) throw new Error('房间头像格式无效');
+        return result.image;
     }
 
     async inspect(code: string): Promise<MediaRef> {

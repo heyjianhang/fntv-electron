@@ -2,7 +2,9 @@ import { ipcRenderer } from 'electron';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { HookType, registerHook } from '../core/hooks';
-import { avatars, type AvatarId, type ProfileSettings } from '../../modules/watch_together/profile';
+import { avatars, isAvatarPhoto, type RoomProfile, type ProfileSettings } from '../../modules/watch_together/profile';
+
+import { thumbnail } from '../roomAvatar';
 
 const hash = '#fntv-room-settings';
 const navId = 'fntv-room-settings-nav';
@@ -20,14 +22,19 @@ async function render(host: HTMLElement): Promise<void> {
     root.adoptedStyleSheets = [styles];
     const main = document.createElement('main');
     root.append(main);
-    let saved: ProfileSettings & { address: string };
+    let saved: ProfileSettings & { address: string; hasKey: boolean };
     try { saved = await ipcRenderer.invoke('room:read-profile'); }
     catch (error) { main.textContent = message(error); return; }
     if (!host.isConnected) return;
-    main.innerHTML = '<section><h2>一起看服务器</h2><label for="address">服务器地址</label><input id="address" type="url" spellcheck="false" placeholder="http://nas.local:8787">' +
+    main.innerHTML = '<section><header><h2>一起看服务器</h2><input type="file" accept=".json" id="connection-file" hidden><button id="import-connection">导入配置</button></header>' +
+        '<label for="address">服务器地址</label><input id="address" type="url" spellcheck="false" placeholder="https://nas.local:8787">' +
+        '<label for="room-key">连接密钥</label><input id="room-key" type="password" autocomplete="off" spellcheck="false" placeholder="未启用密钥时留空">' +
         '<div class="row"><button id="test">测试连接</button><button id="save-address" class="primary">保存地址</button><output id="connection" role="status"></output></div></section>' +
         '<section><h2>我的房间资料</h2><label for="nickname">房间昵称</label><input id="nickname" autocomplete="off">' +
-        '<fieldset><legend>房间头像</legend><div class="avatars"></div></fieldset><div class="row"><button class="primary" id="save-profile">保存资料</button><output id="feedback" role="status"></output></div></section>';
+        '<fieldset><legend>房间头像</legend><div class="portrait"><div id="avatar-preview"></div>' +
+        '<div><input type="file" id="avatar-file" accept="image/png,image/jpeg,image/webp" hidden><button id="upload-avatar">上传图片</button> ' +
+        '<button id="remove-avatar" hidden>移除</button><small>JPG、PNG 或 WebP，最大 8 MB，居中裁剪</small></div></div>' +
+        '<div class="avatars"></div></fieldset><div class="row"><button class="primary" id="save-profile">保存资料</button><output id="feedback" role="status"></output></div></section>';
     function element<T extends HTMLElement>(selector: string): T {
         const node = main.querySelector<T>(selector);
         if (!node) throw new Error('设置控件未加载');
@@ -40,9 +47,24 @@ async function render(host: HTMLElement): Promise<void> {
     addr.value = saved.address;
     nick.value = saved.profile.nickname;
     nick.placeholder = saved.username;
-    let avatar: AvatarId = saved.profile.avatar;
+    let avatar: RoomProfile['avatar'] = saved.profile.avatar;
+    const preview = element('#avatar-preview');
+    const upload = element<HTMLButtonElement>('#upload-avatar');
+    const remove = element<HTMLButtonElement>('#remove-avatar');
+    const file = element<HTMLInputElement>('#avatar-file');
     function choices() {
         const first = Array.from(nick.value.trim() || saved.username)[0] || '我';
+        const preset = avatars.find(a => a.id === avatar);
+        preview.style.backgroundColor = preset?.color || '#538a87';
+        preview.textContent = preset?.face || first;
+        remove.hidden = !isAvatarPhoto(avatar);
+        upload.textContent = remove.hidden ? '上传图片' : '更换图片';
+        if (isAvatarPhoto(avatar)) {
+            const img = new Image();
+            img.alt = '房间头像预览';
+            img.src = avatar;
+            preview.replaceChildren(img);
+        }
         for (const btn of Array.from(avatarList.querySelectorAll('button'))) {
             btn.setAttribute('aria-pressed', String(btn.dataset.id === avatar));
             if (btn.dataset.id === 'initial') btn.textContent = first;
@@ -55,21 +77,70 @@ async function render(host: HTMLElement): Promise<void> {
         b.onclick = () => { avatar = option.id; choices(); feedback.textContent = ''; };
         avatarList.append(b);
     }
+    upload.onclick = () => file.click();
+    remove.onclick = () => { avatar = 'initial'; choices(); feedback.textContent = '保存后生效'; };
+    file.onchange = async () => {
+        const selected = file.files?.[0];
+        file.value = '';
+        if (!selected) return;
+        saveProfile.disabled = upload.disabled = true;
+        feedback.className = '';
+        try {
+            avatar = await thumbnail(selected);
+            choices();
+            feedback.textContent = '预览已更新，保存后生效';
+        } catch (error) { feedback.className = 'error'; feedback.textContent = message(error); }
+        finally { saveProfile.disabled = upload.disabled = false; }
+    };
     choices();
     nick.oninput = () => { choices(); feedback.textContent = ''; };
-    addr.oninput = () => { connection.textContent = ''; };
+    const key = element<HTMLInputElement>('#room-key');
+    const config = element<HTMLInputElement>('#connection-file');
+    const importButton = element<HTMLButtonElement>('#import-connection');
+    let imported: { address: string; key: string } | undefined;
+    function hint() {
+        key.placeholder = imported ? '已导入密钥' :
+            saved.hasKey && saved.address === addr.value.trim() ? '已保存，留空保留现有密钥' : '未启用密钥时留空';
+    }
+    hint();
+    importButton.onclick = () => config.click();
+    config.onchange = async () => {
+        const selected = config.files?.[0];
+        config.value = '';
+        if (!selected) return;
+        try {
+            if (selected.size > 16384) throw new Error();
+            const data = JSON.parse(await selected.text());
+            if (typeof data?.address !== 'string' || !/^https?:\/\//i.test(data.address) || typeof data.key !== 'string') throw new Error();
+            addr.value = data.address;
+            imported = {address:addr.value,key:data.key};
+            key.value = '';
+            hint();
+            connection.className = '';
+            connection.textContent = '已导入，请确认地址并保存';
+        } catch { connection.className = 'error'; connection.textContent = '配置文件无效'; }
+    };
+    addr.oninput = () => { imported = undefined; key.value = ''; hint(); connection.textContent = ''; };
+    key.oninput = () => { imported = undefined; hint(); connection.textContent = ''; };
     async function check(save: boolean) {
-        test.disabled = saveAddress.disabled = addr.disabled = true;
+        importButton.disabled = key.disabled = test.disabled = saveAddress.disabled = addr.disabled = true;
         const address = addr.value.trim();
         connection.className = '';
         connection.textContent = address ? '正在连接…' : '';
         try {
             if (!save && !address) throw new Error('请先填写服务器地址');
-            const result = await ipcRenderer.invoke('room:address', saved.scope, address, save);
-            if (save) addr.value = result.address;
+            const supplied = imported?.address === address ? imported.key : key.value.trim() || undefined;
+            const result = await ipcRenderer.invoke('room:address', saved.scope, address, save, supplied);
+            if (save) {
+                saved.address = addr.value = result.address;
+                saved.hasKey = result.hasKey;
+                imported = undefined;
+                key.value = '';
+                hint();
+            }
             connection.textContent = result.version ? (save ? '已保存，已连接 · ' : '已连接 · ') + result.version : '已清除地址';
         } catch (error) { connection.className = 'error'; connection.textContent = message(error); }
-        finally { test.disabled = saveAddress.disabled = addr.disabled = false; }
+        finally { importButton.disabled = key.disabled = test.disabled = saveAddress.disabled = addr.disabled = false; }
     }
     test.onclick = () => { void check(false); };
     saveAddress.onclick = () => { void check(true); };

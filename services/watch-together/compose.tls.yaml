@@ -1,0 +1,11 @@
+services:
+  watch-together:
+    environment:
+      WATCH_TOGETHER_TLS_DIR: /run/room-tls
+    volumes:
+      - ./tls:/run/room-tls:ro
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true

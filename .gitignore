@@ -1,3 +1,6 @@
+services/watch-together/.env
+services/watch-together/tls/
+*.fntv-room.json
 node_modules
 release
 third_party/*

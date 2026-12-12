@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base32"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"image/jpeg"
 	"io"
 	"net/http"
 	"regexp"
@@ -23,6 +26,7 @@ type profile struct {
 type member struct {
 	profile
 	ID    string `json:"id"`
+	photo string
 	token string
 	seen  time.Time
 	seq   uint64
@@ -60,6 +64,7 @@ type hub struct {
 }
 type request struct {
 	profile
+	Member  string   `json:"member"`
 	Code    string   `json:"code"`
 	Movie   movie    `json:"movie"`
 	Private bool     `json:"private"`
@@ -69,9 +74,38 @@ type request struct {
 	State   playback `json:"state"`
 }
 
+const singleLibrary = "0000000000000000000000000000000000000000000000000000000000000000"
+
+var validKey = regexp.MustCompile("^[a-zA-Z0-9_-]+$")
 var libraryID = regexp.MustCompile("^[0-9a-f]{64}$")
 var guid = regexp.MustCompile("^[A-Za-z0-9_-]{1,128}$")
 var avatarID = regexp.MustCompile("^(initial|fox|panda|cat|penguin|koala|frog)$")
+
+const jpegPrefix = "data:image/jpeg;base64,"
+
+// 只接收客户端裁切后的缩略图。重新编码以丢弃元数据和附加内容。
+func normalizePhoto(input string) string {
+	if len(input) > 16384 || !strings.HasPrefix(input, jpegPrefix) {
+		return ""
+	}
+	b, err := base64.StdEncoding.Strict().DecodeString(input[len(jpegPrefix):])
+	if err != nil {
+		return ""
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(b))
+	if err != nil || cfg.Width != 96 || cfg.Height != 96 {
+		return ""
+	}
+	img, err := jpeg.Decode(bytes.NewReader(b))
+	if err != nil {
+		return ""
+	}
+	var out bytes.Buffer
+	if jpeg.Encode(&out, img, &jpeg.Options{Quality: 82}) != nil {
+		return ""
+	}
+	return jpegPrefix + base64.StdEncoding.EncodeToString(out.Bytes())
+}
 
 func validText(s string, limit int) bool {
 	return strings.TrimSpace(s) != "" && utf8.RuneCountInString(s) <= limit && !strings.ContainsFunc(s, func(c rune) bool {
@@ -89,7 +123,7 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	lib := r.Header.Get("X-FNTV-Library")
 	op := r.PathValue("op")
 	input := request{}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 24576))
 	decoder.DisallowUnknownFields()
 	if !libraryID.MatchString(lib) || r.Header.Get("Content-Type") != "application/json" || decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF {
 		w.WriteHeader(400)
@@ -135,13 +169,29 @@ func (h *hub) handle(op, lib string, in request, key string) (any, int) {
 	if op != "create" && (current == nil || current.library != lib) {
 		return nil, 404
 	}
+	if op == "avatar" {
+		for _, m := range current.members {
+			if m.ID == in.Member && m.photo != "" {
+				return map[string]string{"image": m.photo}, 200
+			}
+		}
+		return nil, 404
+	}
 	if op == "inspect" {
 		return map[string]string{"item": current.Item, "media": current.Media}, 200
 	}
 	if op != "create" && op != "join" {
 		return current.act(op, in, key, now)
 	}
-	if !validText(in.Nickname, 64) || !avatarID.MatchString(in.Avatar) {
+	photo := ""
+	if !avatarID.MatchString(in.Avatar) {
+		photo = normalizePhoto(in.Avatar)
+		if photo == "" {
+			return nil, 400
+		}
+		in.Avatar = "photo"
+	}
+	if !validText(in.Nickname, 64) {
 		return nil, 400
 	}
 	if op == "create" {
@@ -162,7 +212,7 @@ func (h *hub) handle(op, lib string, in request, key string) (any, int) {
 	if len(current.members) >= 32 {
 		return nil, 409
 	}
-	me := member{profile: in.profile, ID: hex.EncodeToString(secret(8)), token: hex.EncodeToString(secret(32)), seen: now}
+	me := member{profile: in.profile, photo: photo, ID: hex.EncodeToString(secret(8)), token: hex.EncodeToString(secret(32)), seen: now}
 	current.members = append(current.members, me)
 	current.record(me, "join", 0)
 	result := current.snapshot(current.version, now)
@@ -179,6 +229,7 @@ type activity struct {
 }
 
 func (r *room) record(m member, action string, pos float64) {
+	m.photo = ""
 	r.version++
 	if len(r.events) >= 32 {
 		r.events = r.events[1:]

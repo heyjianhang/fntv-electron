@@ -45,7 +45,7 @@ const nas = http.createServer((req, res) => {
         (req.url.startsWith('/v/video/') ? '<video controls autoplay muted src="/v/api/v1/media/range/m1?play='+(++videoLoads)+'"></video>' :
         '<header style="display:flex;justify-content:space-between;padding:32px"><div><div class="truncate text-2xl">首页</div></div>' +
         '<div class="gap-base" style="display:flex;gap:16px"><div>搜索</div><div>账号</div><div>设置</div></div></header>' +
-        '<main><div class="trim-ui__scrollbar--list-specific"></div><button class="semi-button-primary rounded-full min-w-20">播放</button></main>'));
+        '<a href="/v/settings/appearance">外观</a><main><div class="trim-ui__scrollbar--list-specific"></div><button class="semi-button-primary rounded-full min-w-20">播放</button></main>'));
 });
 let service, relay;
 let offline = false;
@@ -99,12 +99,13 @@ async function run() {
     const host=new RoomClient(address,origin,{nickname:'小北',avatar:'fox'});
     const first=await host.create({item:'ep1',media:'m1',title:'测试影片',paused:true,position:12,rate:1},false);
     const d=web.debugger; d.attach('1.3');
-    async function withId(id, fn='function(){return this.textContent}') {
+    async function withId(id, fn='function(){return this.textContent}', file) {
         const {root}=await d.sendCommand('DOM.getDocument',{depth:-1,pierce:true});
         const stack=[root];
         while (stack.length) {
             const n=stack.pop();
             if(n.attributes?.some((a,i)=>i%2===0 && a==='id' && n.attributes[i+1]===id)){
+                if(file) return d.sendCommand('DOM.setFileInputFiles',{nodeId:n.nodeId,files:[file]});
                 const {object}=await d.sendCommand('DOM.resolveNode',{nodeId:n.nodeId});
                 const {result}=await d.sendCommand('Runtime.callFunctionOn',{objectId:object.objectId,functionDeclaration:fn,returnByValue:true,userGesture:true});
                 return result.value;
@@ -121,6 +122,40 @@ async function run() {
     async function checkLayout(id) {
         assert.ok(await withId(id,'function(){const r=this.getBoundingClientRect(); return r.width>0 && r.height>0 && r.left>=0 && r.right<=innerWidth && r.top>=32 && r.bottom<=innerHeight;}'), '控件在窗口内 '+id);
     }
+    await win.loadURL(origin+'/v/settings/appearance#fntv-room-settings');
+    await until(()=>withId('upload-avatar','function(){return true}'),'上传头像入口');
+    const fs = require('node:fs');
+    const testImage = join(tmp,'portrait.png');
+    const png=await web.executeJavaScript(`(()=>{
+        const canvas=document.createElement('canvas');
+        canvas.width=232;canvas.height=128;
+        const context=canvas.getContext('2d');
+        context.fillStyle='#2067ef';context.fillRect(0,0,232,128);
+        return canvas.toDataURL('image/png').split(',')[1];
+    })()`);
+    fs.writeFileSync(testImage,Buffer.from(png,'base64'));
+    await withId('avatar-file',undefined,testImage);
+    const preview='function(){return this.querySelector("img")?.naturalWidth===96}';
+    await until(()=>withId('avatar-preview',preview),'上传后显示方形缩略图');
+    await click('save-profile');
+    await until(async()=>(await withId('feedback'))?.includes('已保存'),'头像保存');
+    await win.loadURL(origin+'/v/settings/appearance?reload=1#fntv-room-settings');
+    await until(()=>withId('avatar-preview',preview),'重新加载头像');
+    const saved= require(dist+'/modules/watch_together/profileStore').readProfile(app.getPath('userData'),account);
+    assert.match(saved.profile.avatar,/^data:image\/jpeg;base64,/);
+    if (process.env.ROOM_TEST_CONFIG) {
+        await withId('connection-file',undefined,process.env.ROOM_TEST_CONFIG);
+        await until(async()=>(await withId('connection'))?.includes('已导入'),'导入外部配置');
+        await click('test');
+        await until(async()=>(await withId('connection'))?.includes('已连接'),'验证外部服务连接');
+        console.log('已验证外部配置与服务连接');
+    }
+    const testConfig = join(tmp,'test.fntv-room.json');
+    fs.writeFileSync(testConfig,JSON.stringify({address:'http://127.0.0.1:'+relay.address().port,key:''}));
+    await withId('connection-file',undefined,testConfig);
+    await until(async()=>(await withId('connection'))?.includes('已导入'),'导入房间配置');
+    await click('save-address');
+    await until(async()=>(await withId('connection'))?.includes('已保存'),'验证并保存配置');
     await win.loadURL(origin+'/v/');
     await until(()=>withId('room-trigger','function(){return true}'),'首页入口');
     await click('room-trigger');
@@ -137,6 +172,10 @@ async function run() {
     await until(()=>web.getURL().includes('/v/video/ep1?media_guid=m1'),'进入播放器');
     const playing = expr => web.executeJavaScript('(()=>{const v=document.querySelector("video");return v && ('+expr+')})()');
     await until(()=>playing('v.paused && Math.abs(v.currentTime-12)<.4'),'入房对齐');
+    const uploaded=(await host.watch(0)).members.find(m=>m.nickname==='测试用户');
+    assert.equal(uploaded.avatar,'photo');
+    assert.match(await host.photo(first.code,uploaded.id),/^data:image\/jpeg;base64,/);
+    await until(()=>withId('room-trigger',preview),'房间内显示上传头像');
     await host.control('play',{position:19,paused:false,rate:1});
     await until(()=>playing('!v.paused && v.currentTime>=19'),'远端播放');
     await playing('(v.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true})),v.pause())');
@@ -199,7 +238,7 @@ async function run() {
     await click('room-trigger');
     await click('room-private');
     await click('room-create');
-    await until(async()=>(await withId('room-trigger'))?.includes('测'),'播放中建房');
+    await until(()=>withId('room-trigger',preview),'播放中建房');
     await click('room-trigger');
     await click('room-copy');
     await until(()=>copied.length===13,'复制邀请码');

@@ -19,18 +19,35 @@ function element<T extends keyof HTMLElementTagNameMap>(tag: T, css = '', text =
     return node;
 }
 
-function face(member: Member) {
+// 在同一页面只取一次缩略图。播放心跳只带头像类型，不重复传输图片。
+const photos = new Map<string, Promise<string>>();
+function face(member: Member, code?: string) {
     const avatar = avatars.find(a => a.id === member.avatar);
     const node = element('span', 'face', avatar?.face || Array.from(member.nickname)[0] || '我');
     node.style.backgroundColor = avatar?.color || '#387970';
     node.title = member.nickname;
+    if (member.avatar === 'photo' && code) {
+        const key = code + '/' + member.id;
+        let pending = photos.get(key);
+        if (!pending) {
+            if (photos.size >= 128) photos.delete(photos.keys().next().value || '');
+            pending = ipcRenderer.invoke('room:photo',code,member.id) as Promise<string>;
+            photos.set(key,pending);
+        }
+        void pending.then(src => {
+            const img = new Image();
+            img.alt = member.nickname;
+            img.onload = () => node.replaceChildren(img);
+            img.src = src;
+        }).catch(() => photos.delete(key));
+    }
     return node;
 }
 
-function faces(members: Member[]) {
+function faces(members: Member[], code: string) {
     const stack = element('span', 'stack');
     const visible = members.length > 3 ? 2 : members.length;
-    stack.append(...members.slice(0, visible).map(face));
+    stack.append(...members.slice(0, visible).map(member => face(member,code)));
     if (visible < members.length) stack.append(element('span', 'face more', '+' + (members.length - visible)));
     return stack;
 }
@@ -45,7 +62,7 @@ function roomRow(room: Listing, enter: (code: string) => void) {
     button.id = 'room-join-' + room.code;
     button.setAttribute('aria-label', '加入 ' + names + ' 的房间');
     button.onclick = () => enter(room.code);
-    row.append(faces(room.members), info, button);
+    row.append(faces(room.members, room.code), info, button);
     return row;
 }
 
@@ -86,7 +103,7 @@ function setup() {
 
     function notify(text: string, actor?: Member) {
         toast.replaceChildren();
-        if (actor) toast.append(face(actor), element('strong', '', actor.nickname));
+        if (actor) toast.append(face(actor,session?.code), element('strong', '', actor.nickname));
         toast.append(element('span', '', text));
         toast.hidden = false;
         clearTimeout(timer);
@@ -119,7 +136,7 @@ function setup() {
         panel.replaceChildren(title, element('div', 'muted', room.private ? '仅凭邀请码加入' : '同一影视服务器的用户可加入'));
         for (const member of room.members) {
             const row = element('div', 'member');
-            row.append(face(member), element('strong', '', member.nickname));
+            row.append(face(member, room.code), element('strong', '', member.nickname));
             if (member.id === room.id) row.append(element('span', 'muted', '我'));
             panel.append(row);
         }
@@ -128,7 +145,7 @@ function setup() {
     function update(room?: Snapshot) {
         session = room;
         if (room) {
-            trigger.replaceChildren(faces(room.members));
+            trigger.replaceChildren(faces(room.members, room.code));
             trigger.setAttribute('aria-label', '一起看，' + room.members.length + ' 人');
             if (!panel.hidden) showMembers(room);
         } else {

@@ -1,5 +1,6 @@
 import { app, clipboard, type IpcMainInvokeEvent } from 'electron';
 import { getMainWindow } from '../../common/mainwin';
+import { roomKey } from '../../common/roomConnection';
 import { activeAccount } from '../../common/downloads';
 import { registerHandler } from '../core/ipcHandler';
 import { ApiService } from '../../../modules/fn_api/api';
@@ -36,7 +37,8 @@ function context(event: IpcMainInvokeEvent) {
 
 function clientFor(ctx: ReturnType<typeof context>) {
     if (!ctx.address) throw new Error('请先在设置中填写一起看服务器地址');
-    return new RoomClient(ctx.address, ctx.account.serverId, memberProfile(readProfile(ctx.dir, ctx.account)));
+    return new RoomClient(ctx.address, ctx.account.serverId, memberProfile(readProfile(ctx.dir, ctx.account)),
+        roomKey(ctx.dir, ctx.account.serverId, ctx.address));
 }
 
 function matches(room: Session, url: URL): boolean {
@@ -122,6 +124,12 @@ export function init(): void {
         const rooms = await clientFor(ctx).list();
         if (context(event).scope !== ctx.scope) throw new Error('账号已切换');
         return rooms;
+    }, handle);
+    registerHandler('room:photo', async (event: IpcMainInvokeEvent, code: string, member: string) => {
+        const ctx = context(event);
+        const photo = await clientFor(ctx).photo(code, member);
+        if (context(event).scope !== ctx.scope) throw new Error('账号已切换');
+        return photo;
     }, handle);
     registerHandler('room:enter', enter, handle);
     registerHandler('room:current', async (event: IpcMainInvokeEvent) => {

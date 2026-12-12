@@ -7,14 +7,19 @@ const { once } = require('node:events');
 const { execFileSync, spawn } = require('node:child_process');
 const { RoomClient } = require('../dest/modules/watch_together/client');
 
-async function startService(t) {
+async function startService(t, key = '') {
     const dir = mkdtempSync(join(tmpdir(), 'fntv-rooms-'));
     const binary = join(dir, 'rooms' + (process.platform === 'win32' ? '.exe' : ''));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
     execFileSync('go', ['build', '-o', binary, '.'], { cwd: join(__dirname, '../services/watch-together') });
-    const child = spawn(binary, ['-listen', '127.0.0.1:0']);
+    const child = spawn(binary, ['-listen', '127.0.0.1:0'], {
+        env: {...process.env, WATCH_TOGETHER_KEY:key, WATCH_TOGETHER_SINGLE_NAS:key?'1':'0'},
+    });
     const done = once(child, 'exit');
-    t.after(async () => { child.kill(); await done; });
+    t.after(async () => {
+        child.kill();
+        await done;
+        rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    });
     const [line] = await once(child.stderr, 'data');
     const address = line.toString().match(/127\.0\.0\.1:(\d+)/)?.[0];
     assert.ok(address && !address.endsWith(':0'), line.toString());
@@ -47,4 +52,32 @@ test('两个客户端使用真实房间服务，在长轮询中同步播放、�
     assert.equal((await b.watch(state.version)).members.length, 1);
     await b.leave();
     assert.deepEqual(await a.list(), []);
+});
+
+test('专用服务允许持密钥的内外网账号同房，错误密钥无法查询与加入', async t => {
+    const { roomServiceVersion } = require('../dest/modules/watch_together/health');
+    const key = require('node:crypto').randomBytes(24).toString('hex');
+    const address = await startService(t, key);
+    const profile = {nickname:'小河',avatar:'cat'};
+    const host = new RoomClient(address,'http://nas',profile,key);
+    const guest = new RoomClient(address,'https://example.test',profile,key);
+    const unknown = new RoomClient(address,'http://nas',profile);
+    await assert.rejects(roomServiceVersion(address), /密钥/);
+    await assert.rejects(roomServiceVersion(address,'wrong'), /密钥/);
+    assert.ok(await roomServiceVersion(address,key));
+    const state = await host.create({item:'ep1',media:'m1',title:'测试',position:10,rate:1,paused:true},false);
+    await assert.rejects(unknown.list(),/密钥/);
+    await assert.rejects(unknown.join(state.code),/密钥/);
+    assert.equal((await guest.list())[0].code,state.code);
+    assert.equal((await guest.join(state.code)).members.length,2);
+    await guest.leave();
+    await host.leave();
+});
+
+test('外部连接密钥仅通过 HTTPS 使用，拒绝损坏的证书', () => {
+    const { roomCredentials } = require('../dest/modules/watch_together/transport');
+    const key = 'a'.repeat(32);
+    assert.throws(() => roomCredentials(new URL('http://rooms.example.org'),key), /HTTPS/);
+    assert.throws(() => roomCredentials(new URL('https://rooms.example.org'),'fntv1.'+key+'.YWJj'), /证书/);
+    assert.equal(roomCredentials(new URL('https://rooms.example.org'),key).secret,key);
 });

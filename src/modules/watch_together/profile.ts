@@ -8,7 +8,12 @@ export const avatars = [
 ] as const;
 
 export type AvatarId = 'initial' | typeof avatars[number]['id'];
-export interface RoomProfile { nickname: string; avatar: AvatarId }
+export type AvatarPhoto = `data:image/jpeg;base64,${string}`;
+export function isAvatarPhoto(value: unknown): value is AvatarPhoto {
+    return typeof value === 'string' && value.length <= 16384 &&
+        /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(value);
+}
+export interface RoomProfile { nickname: string; avatar: AvatarId | AvatarPhoto }
 export interface ProfileSettings {
     scope: string;
     username: string;
@@ -21,12 +26,12 @@ export function defaultProfile(): RoomProfile {
 
 export function validateProfile(input: unknown): RoomProfile {
     if (!input || typeof input !== 'object' || !('nickname' in input) || typeof input.nickname !== 'string' ||
-        !('avatar' in input) || (input.avatar !== 'initial' && !avatars.some(a => a.id === input.avatar)))
+        !('avatar' in input) || (input.avatar !== 'initial' && !isAvatarPhoto(input.avatar) && !avatars.some(a => a.id === input.avatar)))
         throw new Error('房间资料无效');
     const nickname = input.nickname.trim();
     if (Array.from(nickname).length > 24 || /[\p{Cc}\u2028\u2029\u202A-\u202E\u2066-\u2069]/u.test(nickname))
         throw new Error('昵称最多 24 个字符，且须为单行文字');
-    return { nickname, avatar: input.avatar as AvatarId };
+    return { nickname, avatar: input.avatar as RoomProfile['avatar'] };
 }
 
 export function memberProfile(settings: ProfileSettings): RoomProfile {

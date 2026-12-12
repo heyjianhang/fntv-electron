@@ -1,9 +1,9 @@
-import type { RoomProfile } from './profile';
+import type { AvatarId } from './profile';
 
 export interface PlayerState { position: number; paused: boolean; rate: number }
 export interface MediaRef { item: string; media: string }
 export interface RoomMovie extends PlayerState, MediaRef { title: string }
-export interface Member extends RoomProfile { id: string }
+export interface Member { id: string; nickname: string; avatar: AvatarId | 'photo' }
 export interface Listing { code: string; title: string; members: Member[] }
 export type Action = 'play' | 'pause' | 'seek' | 'rate' | 'ended';
 export interface Activity { version: number; actor: Member; action: Action | 'join' | 'leave' | 'rewind'; position: number }

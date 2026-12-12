@@ -1,13 +1,13 @@
 ﻿# fntv-electron 桌面客户端
 
 
-## 飞牛影视一起看 · 个人版
+## 飞牛影视 · 个人版
 
-[下载安装包、Compose 和镜像归档](https://github.com/heyjianhang/fntv-electron/releases/latest) · [构建预览包](https://github.com/heyjianhang/fntv-electron/actions/workflows/together.yml) · [安装与部署](RELEASE-NOTES.md)
+[下载安装包、Compose 和镜像归档](https://github.com/heyjianhang/fntv-electron/releases/latest) · [构建预览包](https://github.com/heyjianhang/fntv-electron/actions/workflows/together.yml) · [安装与部署](RELEASE-NOTES.md) · [Windows 本机构建与验收](WINDOWS-BUILD.md)
 
-发布页提供 Mac（Apple 芯片、Intel）和 Windows x64 安装包。NAS 导入发布页的 Compose 后，在桌面端的「设置 → 一起看」填写服务地址。从 room.6 起，支持发起公开房间、邀请码加入、成员头像和同步播放。请使用同版本的房间服务并仅部署到可信网络。[预览版源码部署与使用](services/watch-together/README.md)
+本分支的 room.7 支持上传图片头像、导入加密连接配置、建房邀请和同步播放。使用匹配的客户端和房间服务。已有服务的成员登录后，进入「设置 → 一起看」导入管理员提供的配置并保存。管理员请参阅[局域网与 TCP 穿透部署指南](services/watch-together/README.md)。发布页的版本可能早于此分支。
 
-维护者可在 Actions 的「一起看构建与发布」选择平台手动构建。发布时同步更新 `package.json`、锁文件和 Compose 的镜像版本，推送形如 `v2.6.2-room.6` 的对应标签。三端通过测试后自动发布。首次在 GHCR 发布时，将容器包的可见性设为公开，让 NAS 能匿名拉取。
+维护者可在 Actions 的「一起看构建与发布」选择平台手动构建。发布时同步更新 `package.json`、锁文件和 Compose 的镜像版本，推送形如 `v2.6.2-room.7` 的对应标签。三端通过测试后自动发布。首次在 GHCR 发布时，将容器包的可见性设为公开，让 NAS 能匿名拉取。
 
 本地构建在对应系统安装 Node.js 22 和 Go 1.26，运行 `npm ci` 和 `bash scripts/prepare-player.sh`（Windows 用 Git Bash），然后执行 `npm run build:mac` 或 `npm run build:win`。产物在 `release/`。
 

@@ -39,14 +39,23 @@ function addressFile(userData: string, serverId: string): string {
 }
 
 export function readRoomAddress(userData: string, serverId: string): string {
-    try { return readFileSync(addressFile(userData, serverId), 'utf8'); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return ''; throw error; }
+    return readRoomConnection(userData, serverId).address;
 }
 
-export function saveRoomAddress(userData: string, serverId: string, address: string): void {
+export function readRoomConnection(userData: string, serverId: string) {
+    try {
+        const [address, encrypted = ''] = readFileSync(addressFile(userData, serverId), 'utf8').split('\n');
+        return {address, encrypted};
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { address: '', encrypted: '' };
+        throw error;
+    }
+}
+
+export function saveRoomAddress(userData: string, serverId: string, address: string, encrypted = ''): void {
     const file = addressFile(userData, serverId);
     mkdirSync(join(userData, 'room-profiles'), { recursive: true });
     const temp = file + '.' + randomUUID() + '.tmp';
-    writeFileSync(temp, address, { mode: 0o600 });
+    writeFileSync(temp, encrypted ? address + '\n' + encrypted : address, { mode: 0o600 });
     renameSync(temp, file);
 }
