@@ -1,6 +1,6 @@
 {
     "name": "fntv-together",
-    "version": "2.6.2-room.4",
+    "version": "2.6.2-room.5",
     "description": "A fntv app built with Electron",
     "main": "dest/main/main.js",
     "scripts": {
@@ -68,6 +68,7 @@
         "productName": "飞牛影视一起看",
         "artifactName": "FNTV-Together_${version}_${os}_${arch}.${ext}",
         "appId": "io.github.heyjianhang.fntv",
+        "afterPack": "./scripts/mac-build-uuid.cjs",
         "compression": "normal",
         "win": {
             "target": [

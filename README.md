@@ -7,7 +7,7 @@
 
 发布页提供 Mac（Apple 芯片、Intel）和 Windows x64 安装包。NAS 导入发布页的 Compose 后，在桌面端的「设置 → 一起看」填写服务地址。当前已支持下载管理、房间资料设置和服务连接测试。
 
-维护者可在 Actions 的「一起看构建与发布」选择平台手动构建。发布时同步更新 `package.json`、锁文件和 Compose 的镜像版本，推送形如 `v2.6.2-room.4` 的对应标签。三端通过测试后自动发布。首次在 GHCR 发布时，将容器包的可见性设为公开，让 NAS 能匿名拉取。
+维护者可在 Actions 的「一起看构建与发布」选择平台手动构建。发布时同步更新 `package.json`、锁文件和 Compose 的镜像版本，推送形如 `v2.6.2-room.5` 的对应标签。三端通过测试后自动发布。首次在 GHCR 发布时，将容器包的可见性设为公开，让 NAS 能匿名拉取。
 
 本地构建在对应系统安装 Node.js 22 和 Go 1.26，运行 `npm ci` 和 `bash scripts/prepare-player.sh`（Windows 用 Git Bash），然后执行 `npm run build:mac` 或 `npm run build:win`。产物在 `release/`。
 

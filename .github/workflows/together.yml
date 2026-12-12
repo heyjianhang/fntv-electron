@@ -95,8 +95,11 @@ jobs:
             dmg=$(ls release/*_${arch}.dmg)
             mount=$(mktemp -d)
             hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mount"
+            trap 'hdiutil detach "$mount"' EXIT
             codesign --verify --deep --strict "$mount/飞牛影视一起看.app"
+            node scripts/mac-build-uuid.cjs "$mount/飞牛影视一起看.app" "$arch"
             hdiutil detach "$mount"
+            trap - EXIT
           done
       - if: steps.choose.outputs.run == 'yes'
         uses: actions/upload-artifact@v4
